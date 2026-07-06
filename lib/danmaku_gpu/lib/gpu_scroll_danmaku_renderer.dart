@@ -35,7 +35,7 @@ class GPUScrollDanmakuRenderer extends GPUDanmakuBaseRenderer {
           item,
           item.currentX!,
           item.currentY!,
-          opacity,
+          1.0,
           fontSizeMultiplier: item.fontSizeMultiplier,
           countText: item.countText,
         );

@@ -5,6 +5,8 @@ import './abstract_player.dart';
 import './player_enums.dart';
 import './player_data_models.dart';
 import 'dart:async';
+import 'dart:io';
+import 'package:path/path.dart' as p;
 import 'package:nipaplay/utils/subtitle_font_loader.dart';
 
 // Enum Converters
@@ -175,6 +177,7 @@ class MdkPlayerAdapter implements AbstractPlayer {
   final Map<String, String> _stickyProperties = {};
   String? _activeVideoDecoder;
   String? _activeAudioDecoder;
+  String? _streamRecordingPath;
   int _internalAudioTrackCount = 0; // 内部音频轨道数，用于区分外挂MKA轨道
 
   MdkPlayerAdapter() {
@@ -215,6 +218,8 @@ class MdkPlayerAdapter implements AbstractPlayer {
 
   void _applyInitialSettings() {
     try {
+      // ponytail: Flutter 纹理只走 SDR，关 HDR 自动映射，避免流 metadata 到达后画面偏色
+      mdk.setGlobalOption('videoout.hdr', 0);
       _setStickyProperty('auto_load', '0');
       _setStickyProperty('subtitle', '1');
       // 重新应用播放速度设置
@@ -343,6 +348,29 @@ class MdkPlayerAdapter implements AbstractPlayer {
     }
 
     _mdkPlayer.media = value;
+    _applyNetworkStreamPlaybackOptions(value);
+  }
+
+  void _applyNetworkStreamPlaybackOptions(String url) {
+    final lower = url.trim().toLowerCase();
+    if (lower.isEmpty) {
+      return;
+    }
+    try {
+      if (lower.startsWith('rtsp://')) {
+        _setStickyProperty('avformat.rtsp_transport', 'tcp');
+      }
+      if (lower.startsWith('rtsp://') ||
+          lower.startsWith('rtmp://') ||
+          lower.startsWith('http://') ||
+          lower.startsWith('https://')) {
+        _setStickyProperty('avio.reconnect', '1');
+        _setStickyProperty('avio.reconnect_delay_max', '7');
+        _setStickyProperty('buffer', '2000');
+      }
+    } catch (e) {
+      debugPrint('MDK: 网络流播放参数设置失败: $e');
+    }
   }
 
   @override
@@ -443,7 +471,13 @@ class MdkPlayerAdapter implements AbstractPlayer {
   }
 
   @override
-  void dispose() => _mdkPlayer.dispose();
+  void dispose() {
+    if (_streamRecordingPath != null) {
+      _mdkPlayer.record();
+      _streamRecordingPath = null;
+    }
+    _mdkPlayer.dispose();
+  }
 
   @override
   Future<PlayerFrame?> snapshot({int width = 0, int height = 0}) async {
@@ -629,5 +663,40 @@ class MdkPlayerAdapter implements AbstractPlayer {
   // MDK 的异步接口：直接返回同步结果（MDK 获取多为同步）
   Future<Map<String, dynamic>> getDetailedMediaInfoAsync() async {
     return getDetailedMediaInfo();
+  }
+
+  @override
+  bool get supportsStreamRecording => true;
+
+  @override
+  Future<bool> startStreamRecording(String path) async {
+    if (_streamRecordingPath != null) return false;
+    try {
+      final abs = File(path).absolute.path;
+      final ext = p.extension(abs).toLowerCase();
+      final format = ext == '.mp4'
+          ? 'mp4'
+          : ext == '.webm'
+              ? 'webm'
+              : 'mkv';
+      _mdkPlayer.record(to: abs, format: format);
+      _streamRecordingPath = abs;
+      return true;
+    } catch (e) {
+      debugPrint('MDK: 开始录制失败: $e');
+      return false;
+    }
+  }
+
+  @override
+  Future<void> stopStreamRecording() async {
+    if (_streamRecordingPath == null) return;
+    try {
+      _mdkPlayer.record();
+    } catch (e) {
+      debugPrint('MDK: 停止录制失败: $e');
+    } finally {
+      _streamRecordingPath = null;
+    }
   }
 }

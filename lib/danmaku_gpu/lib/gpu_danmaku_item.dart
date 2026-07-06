@@ -102,20 +102,19 @@ style: TextStyle(
     );
   }
 
-  /// 检查弹幕是否已过期
-  bool isExpired(int currentTime, int durationMs) {
-    return (currentTime - createdAt + timeOffset) > durationMs;
+  /// 检查弹幕是否已过期（[videoTimeMs] 为视频播放时间毫秒）
+  bool isExpired(int videoTimeMs, int durationMs) {
+    return (videoTimeMs - timeOffset) > durationMs;
   }
 
   /// 检查弹幕是否应该显示
-  bool shouldShow(int currentTime) {
-    final elapsed = currentTime - createdAt + timeOffset;
-    return elapsed >= 0;
+  bool shouldShow(int videoTimeMs) {
+    return videoTimeMs >= timeOffset;
   }
 
   /// 获取弹幕经过的时间（毫秒）
-  int getElapsedTime(int currentTime) {
-    return currentTime - createdAt + timeOffset;
+  int getElapsedTime(int videoTimeMs) {
+    return videoTimeMs - timeOffset;
   }
 
   /// 获取弹幕显示的进度（0.0-1.0）

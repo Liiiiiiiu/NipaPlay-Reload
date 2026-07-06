@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:nipaplay/utils/settings_storage.dart';
 import 'package:path/path.dart' as path;
 
 class WindowsFileAssociationService {
@@ -118,14 +119,19 @@ class WindowsFileAssociationService {
   static Future<bool> shouldPromptForFileAssociation() async {
     if (!Platform.isWindows) return false;
 
-    // 检查是否已经注册
     if (await isRegistered()) {
       return false;
     }
 
-    // 检查是否已经提示过用户（可以在SharedPreferences中存储）
-    // 这里暂时总是返回true，后续可以根据需要优化
-    return true;
+    return !await SettingsStorage.loadBool(
+      'file_association_prompt_shown',
+      defaultValue: false,
+    );
+  }
+
+  /// 标记已提示过用户（避免重复弹窗）
+  static Future<void> markFileAssociationPromptShown() async {
+    await SettingsStorage.saveBool('file_association_prompt_shown', true);
   }
 
   /// 获取支持的视频文件扩展名列表

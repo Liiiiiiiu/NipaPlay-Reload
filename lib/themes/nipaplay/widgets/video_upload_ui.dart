@@ -15,6 +15,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:nipaplay/services/file_picker_service.dart';
 import 'package:nipaplay/services/external_player_service.dart';
 import 'package:nipaplay/utils/app_accent_color.dart';
+import 'package:nipaplay/utils/media_source_utils.dart';
 
 class VideoUploadUI extends StatefulWidget {
   const VideoUploadUI({super.key});
@@ -180,7 +181,7 @@ class _VideoUploadUIState extends State<VideoUploadUI>
                   ),
                   SizedBox(height: 8),
                   Text(
-                    '粘贴 http/https 串流直链后直接播放',
+                    '粘贴视频流地址（http/rtmp/rtsp）后播放或录制',
                     style: TextStyle(
                       color: textColor.withOpacity(0.68),
                       fontSize: 14,
@@ -311,7 +312,7 @@ class _VideoUploadUIState extends State<VideoUploadUI>
                     onSubmitted: (_) =>
                         _handlePlayFromUrlFromDialog(dialogContext),
                     decoration: InputDecoration(
-                      hintText: 'https://example.com/video.mp4 或签名下载直链',
+                      hintText: 'https://example.com/live.m3u8 或 rtmp://...',
                       filled: true,
                       fillColor: colorScheme.surface.withOpacity(
                         isDarkMode ? 0.58 : 0.94,
@@ -344,6 +345,21 @@ class _VideoUploadUIState extends State<VideoUploadUI>
                       TextButton(
                         onPressed: _isSubmittingUrl
                             ? null
+                            : () => _handlePlayFromUrlFromDialog(
+                                  dialogContext,
+                                  recordAfterPlay: true,
+                                ),
+                        child: Text(
+                          _isSubmittingUrl ? '处理中...' : '播放并录制',
+                          style: TextStyle(
+                            color: AppAccentColors.current,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: _isSubmittingUrl
+                            ? null
                             : () => _handlePlayFromUrlFromDialog(dialogContext),
                         child: Text(
                           _isSubmittingUrl ? '处理中...' : '播放链接',
@@ -364,8 +380,11 @@ class _VideoUploadUIState extends State<VideoUploadUI>
     );
   }
 
-  Future<void> _handlePlayFromUrlFromDialog(BuildContext dialogContext) async {
-    final success = await _handlePlayFromUrl();
+  Future<void> _handlePlayFromUrlFromDialog(
+    BuildContext dialogContext, {
+    bool recordAfterPlay = false,
+  }) async {
+    final success = await _handlePlayFromUrl(recordAfterPlay: recordAfterPlay);
     if (!success || !mounted) return;
     if (!dialogContext.mounted) return;
     Navigator.of(dialogContext).pop();
@@ -389,7 +408,7 @@ class _VideoUploadUIState extends State<VideoUploadUI>
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            '支持 http/https 串流直链，建议使用 Media Kit 或 MDK 内核。',
+            '支持 http/https/rtmp/rtsp 视频流。录制需 MDK 或 Media Kit 内核。',
             style: TextStyle(
               color: textColor.withOpacity(0.72),
               fontSize: 13,
@@ -406,7 +425,7 @@ class _VideoUploadUIState extends State<VideoUploadUI>
             enableSuggestions: false,
             onSubmitted: (_) => _handlePlayFromUrl(),
             decoration: InputDecoration(
-              hintText: 'https://example.com/video.mp4 或签名下载直链',
+              hintText: 'https://example.com/live.m3u8 或 rtmp://...',
               filled: true,
               fillColor: colorScheme.surface.withOpacity(
                 isDarkMode ? 0.58 : 0.94,
@@ -430,6 +449,18 @@ class _VideoUploadUIState extends State<VideoUploadUI>
               HoverScaleTextButton(
                 onPressed: _isSubmittingUrl ? null : _pasteUrlFromClipboard,
                 child: Text('粘贴', style: TextStyle(color: textColor)),
+              ),
+              HoverScaleTextButton(
+                onPressed: _isSubmittingUrl
+                    ? null
+                    : () => _handlePlayFromUrl(recordAfterPlay: true),
+                child: Text(
+                  _isSubmittingUrl ? '处理中...' : '播放并录制',
+                  style: TextStyle(
+                    color: AppAccentColors.current,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
               ),
               HoverScaleTextButton(
                 onPressed: _isSubmittingUrl ? null : _handlePlayFromUrl,
@@ -467,18 +498,15 @@ class _VideoUploadUIState extends State<VideoUploadUI>
     }
   }
 
-  Future<bool> _handlePlayFromUrl() async {
+  Future<bool> _handlePlayFromUrl({bool recordAfterPlay = false}) async {
     if (_isSubmittingUrl) return false;
 
     final rawInput = _urlController.text.trim();
-    final uri = Uri.tryParse(rawInput);
-    final isValidHttpUrl = uri != null &&
-        uri.hasScheme &&
-        (uri.scheme == 'http' || uri.scheme == 'https') &&
-        uri.host.isNotEmpty;
-
-    if (!isValidHttpUrl) {
-      BlurSnackBar.show(context, '请输入有效的 http/https 视频链接');
+    if (!MediaSourceUtils.isNetworkStreamUrl(rawInput)) {
+      BlurSnackBar.show(
+        context,
+        '请输入有效的视频流地址（http/https/rtmp/rtsp）',
+      );
       _urlFocusNode.requestFocus();
       return false;
     }
@@ -488,7 +516,10 @@ class _VideoUploadUIState extends State<VideoUploadUI>
     });
 
     final videoState = context.read<VideoPlayerState>();
-    videoState.setPreInitLoadingState('正在准备串流链接...');
+    videoState.setPreInitLoadingState('正在准备视频流...');
+    if (recordAfterPlay) {
+      videoState.requestRecordStreamWhenPlaying();
+    }
 
     try {
       final playableItem = PlayableItem(videoPath: rawInput);
@@ -501,10 +532,13 @@ class _VideoUploadUIState extends State<VideoUploadUI>
       }
 
       await videoState.initializePlayer(rawInput);
+      if (recordAfterPlay && mounted) {
+        BlurSnackBar.show(context, '流已开始播放，正在自动录制…');
+      }
       return true;
     } catch (e) {
       if (mounted) {
-        BlurSnackBar.show(context, '播放链接失败: $e');
+        BlurSnackBar.show(context, '播放视频流失败: $e');
       }
       await videoState.resetPlayer();
       return false;

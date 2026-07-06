@@ -934,6 +934,15 @@ class ErikaPlayerAdapter implements AbstractPlayer {
     seek(position: (currentPos - frameDuration).clamp(0, currentPos));
   }
 
+  @override
+  bool get supportsStreamRecording => false;
+
+  @override
+  Future<bool> startStreamRecording(String path) async => false;
+
+  @override
+  Future<void> stopStreamRecording() async {}
+
   Widget buildPlatformVideoSurface({
     String? debugLabel,
     ValueChanged<int?>? onPlatformViewIdChanged,

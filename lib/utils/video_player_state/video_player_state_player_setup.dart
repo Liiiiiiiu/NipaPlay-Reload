@@ -44,9 +44,8 @@ extension VideoPlayerStatePlayerSetup on VideoPlayerState {
       debugPrint('VideoPlayerState: 没有 historyItem，重置弹幕 ID');
     }
 
-    // 检查是否为网络URL (HTTP或HTTPS)
-    bool isNetworkUrl =
-        videoPath.startsWith('http://') || videoPath.startsWith('https://');
+    // 检查是否为网络串流 URL
+    bool isNetworkUrl = MediaSourceUtils.isNetworkStreamUrl(videoPath);
 
     // 检查是否是流媒体（jellyfin://协议、emby://协议）
     bool isJellyfinStream = videoPath.startsWith('jellyfin://');
@@ -251,6 +250,7 @@ extension VideoPlayerStatePlayerSetup on VideoPlayerState {
       message = '正在初始化播放器: $_animeTitle $_episodeTitle';
     }
     _setStatus(PlayerStatus.loading, message: message);
+    _videoSurfaceReady = false;
 
     // 检测本地 fonts 文件夹
     if (!kIsWeb && !isNetworkUrl && !isJellyfinStream && !isEmbyStream) {
@@ -403,6 +403,9 @@ extension VideoPlayerStatePlayerSetup on VideoPlayerState {
       //debugPrint('5. 获取视频纹理...');
       // 获取视频纹理
       await player.updateTexture();
+      final int? textureIdAfterUpdate = player.textureId.value;
+      _videoSurfaceReady =
+          textureIdAfterUpdate != null && textureIdAfterUpdate >= 0;
       //debugPrint('获取到纹理ID: $textureId');
 
       // !!!!! 在这里启动或重启UI更新定时器（已包含位置保存功能）!!!!!
@@ -455,7 +458,7 @@ extension VideoPlayerStatePlayerSetup on VideoPlayerState {
 
         // 如果检测到使用软解，但硬件解码开关已打开，尝试强制启用硬件解码
         if (activeDecoder.contains("软解")) {
-          if (_useHardwareDecoder) {
+          if (_useHardwareDecoder && !isNetworkUrl) {
             debugPrint('检测到使用软解但硬件解码已启用，尝试强制启用硬件解码...');
             // 延迟执行以避免干扰视频初始化
             Future.delayed(const Duration(seconds: 2), () async {
@@ -705,6 +708,10 @@ extension VideoPlayerStatePlayerSetup on VideoPlayerState {
 
       // 如果不是Jellyfin视频或者Jellyfin视频没有预设的弹幕IDs，则检查是否有手动匹配的弹幕
       if (!jellyfinDanmakuHandled) {
+        if (isNetworkUrl && !isJellyfinStream && !isEmbyStream) {
+          _clearDanmakuAutoLoadState();
+          _addStatusMessage('网络流跳过弹幕识别');
+        } else {
         Future<void> loadRemoteDanmakuForCurrentVideo() async {
           // 检查是否有手动匹配的弹幕ID
           if (_episodeId != null &&
@@ -761,6 +768,7 @@ extension VideoPlayerStatePlayerSetup on VideoPlayerState {
               _addStatusMessage('已选择手动加载弹幕');
             }
             break;
+        }
         }
       }
 

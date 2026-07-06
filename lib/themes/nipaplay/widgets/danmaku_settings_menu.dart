@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:provider/provider.dart';
+import 'package:nipaplay/player_menu/player_menu_pane_controllers.dart';
 import 'package:nipaplay/utils/video_player_state.dart';
 import 'base_settings_menu.dart';
 import 'player_menu_theme.dart';
@@ -16,6 +16,7 @@ import 'package:nipaplay/themes/nipaplay/widgets/text_input_dialog.dart';
 import 'package:nipaplay/utils/globals.dart' as globals;
 import 'package:file_selector/file_selector.dart';
 import 'package:path/path.dart' as p;
+import 'package:provider/provider.dart';
 
 enum _DanmakuExportFormat { json, xml }
 
@@ -36,13 +37,22 @@ class DanmakuSettingsMenu extends StatefulWidget {
 }
 
 class _DanmakuSettingsMenuState extends State<DanmakuSettingsMenu> {
+  late final DanmakuSettingsPaneController _controller;
   final TextEditingController _blockWordController = TextEditingController();
   bool _hasBlockWordError = false;
   String? _blockWordErrorMessage;
   bool _isSavingDanmaku = false;
 
   @override
+  void initState() {
+    super.initState();
+    _controller =
+        DanmakuSettingsPaneController(videoState: widget.videoState);
+  }
+
+  @override
   void dispose() {
+    _controller.dispose();
     _blockWordController.dispose();
     super.dispose();
   }
@@ -105,7 +115,7 @@ class _DanmakuSettingsMenuState extends State<DanmakuSettingsMenu> {
         emptyWords.add(w);
         continue;
       }
-      if (widget.videoState.danmakuBlockWords.contains(word)) {
+      if (_controller.blockWords.contains(word)) {
         duplicateWords.add(word);
       } else {
         validWords.add(word);
@@ -113,7 +123,7 @@ class _DanmakuSettingsMenuState extends State<DanmakuSettingsMenu> {
     }
 
     for (final word in validWords) {
-      widget.videoState.addDanmakuBlockWord(word);
+      _controller.addBlockWord(word);
     }
 
     String? errorMessage;
@@ -180,7 +190,7 @@ class _DanmakuSettingsMenuState extends State<DanmakuSettingsMenu> {
   Future<void> _saveDanmaku(_DanmakuExportFormat format) async {
     if (_isSavingDanmaku) return;
 
-    final exportList = widget.videoState.collectDanmakuForExport();
+    final exportList = _controller.collectForExport();
     if (exportList.isEmpty) {
       if (mounted) {
         BlurSnackBar.show(context, '当前没有可保存的弹幕');
@@ -196,8 +206,7 @@ class _DanmakuSettingsMenuState extends State<DanmakuSettingsMenu> {
 
     try {
       final extension = format == _DanmakuExportFormat.xml ? 'xml' : 'json';
-      final fileName =
-          _buildDanmakuExportFileName(widget.videoState, extension);
+      final fileName = _buildDanmakuExportFileName(extension);
       final savePath = await getSaveLocation(
         suggestedName: fileName,
         acceptedTypeGroups: [
@@ -213,8 +222,8 @@ class _DanmakuSettingsMenuState extends State<DanmakuSettingsMenu> {
       }
 
       final content = format == _DanmakuExportFormat.xml
-          ? widget.videoState.buildDanmakuXmlExport(exportList)
-          : widget.videoState.buildDanmakuJsonExport(exportList);
+          ? _controller.buildXmlExport(exportList)
+          : _controller.buildJsonExport(exportList);
       final file = File(savePath.path);
       await file.writeAsString(content, encoding: utf8);
 
@@ -234,14 +243,11 @@ class _DanmakuSettingsMenuState extends State<DanmakuSettingsMenu> {
     }
   }
 
-  String _buildDanmakuExportFileName(
-    VideoPlayerState videoState,
-    String extension,
-  ) {
-    final title = videoState.animeTitle?.trim();
-    final fallback = videoState.currentVideoPath == null
+  String _buildDanmakuExportFileName(String extension) {
+    final title = _controller.animeTitle?.trim();
+    final fallback = _controller.currentVideoPath == null
         ? 'danmaku'
-        : p.basenameWithoutExtension(videoState.currentVideoPath!);
+        : p.basenameWithoutExtension(_controller.currentVideoPath!);
     final baseName = (title == null || title.isEmpty) ? fallback : title;
     final timestamp = _formatTimestamp(DateTime.now());
     return '${baseName}_danmaku_$timestamp.$extension';
@@ -257,14 +263,12 @@ class _DanmakuSettingsMenuState extends State<DanmakuSettingsMenu> {
         '${twoDigits(time.second)}';
   }
 
-  // 检查是否是正则表达式规则格式: 规则名称/表达式/
   bool _isRegexRule(String word) {
     if (!word.contains('/')) return false;
     final parts = word.split('/');
     return parts.length >= 3 && parts.first.isNotEmpty && parts.last.isEmpty;
   }
 
-  // 获取屏蔽词的显示文本
   String _getDisplayText(String word) {
     if (_isRegexRule(word)) {
       final firstSlash = word.indexOf('/');
@@ -274,12 +278,12 @@ class _DanmakuSettingsMenuState extends State<DanmakuSettingsMenu> {
     return word;
   }
 
-  // 构建屏蔽词展示UI
   Widget _buildBlockWordsList() {
-    return Consumer<VideoPlayerState>(
-      builder: (context, videoState, child) {
+    return ListenableBuilder(
+      listenable: _controller,
+      builder: (context, _) {
         final menuColors = PlayerMenuTheme.colorsOf(context);
-        if (videoState.danmakuBlockWords.isEmpty) {
+        if (_controller.blockWords.isEmpty) {
           return Container(
             padding: const EdgeInsets.symmetric(vertical: 10),
             alignment: Alignment.center,
@@ -294,7 +298,7 @@ class _DanmakuSettingsMenuState extends State<DanmakuSettingsMenu> {
         return Wrap(
           spacing: 8,
           runSpacing: 8,
-          children: videoState.danmakuBlockWords.map((word) {
+          children: _controller.blockWords.map((word) {
             return Container(
               decoration: BoxDecoration(
                 color: menuColors.controlBackground,
@@ -318,7 +322,7 @@ class _DanmakuSettingsMenuState extends State<DanmakuSettingsMenu> {
                     ),
                     const SizedBox(width: 4),
                     InkWell(
-                      onTap: () => videoState.removeDanmakuBlockWord(word),
+                      onTap: () => _controller.removeBlockWord(word),
                       child: Icon(
                         Icons.close,
                         size: 14,
@@ -337,8 +341,9 @@ class _DanmakuSettingsMenuState extends State<DanmakuSettingsMenu> {
 
   @override
   Widget build(BuildContext context) {
-    return Consumer<VideoPlayerState>(
-      builder: (context, videoState, child) {
+    return ListenableBuilder(
+      listenable: _controller,
+      builder: (context, _) {
         final menuColors = PlayerMenuTheme.colorsOf(context);
         return BaseSettingsMenu(
           title: '弹幕设置',
@@ -347,7 +352,6 @@ class _DanmakuSettingsMenuState extends State<DanmakuSettingsMenu> {
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              // 弹幕开关
               Padding(
                 padding: const EdgeInsets.only(left: 16, right: 16, top: 8),
                 child: Column(
@@ -364,10 +368,8 @@ class _DanmakuSettingsMenuState extends State<DanmakuSettingsMenu> {
                           ),
                         ),
                         FluentSettingsSwitch(
-                          value: videoState.danmakuVisible,
-                          onChanged: (value) {
-                            videoState.setDanmakuVisible(value);
-                          },
+                          value: _controller.visible,
+                          onChanged: _controller.setVisible,
                         ),
                       ],
                     ),
@@ -375,7 +377,6 @@ class _DanmakuSettingsMenuState extends State<DanmakuSettingsMenu> {
                   ],
                 ),
               ),
-              // 手动匹配弹幕
               Padding(
                 padding: const EdgeInsets.only(left: 16, right: 16, top: 8),
                 child: Column(
@@ -385,8 +386,6 @@ class _DanmakuSettingsMenuState extends State<DanmakuSettingsMenu> {
                       text: '手动匹配弹幕',
                       icon: Icons.search,
                       onTap: () async {
-                        debugPrint('=== 弹幕设置菜单：点击手动匹配弹幕按钮 ===');
-                        print('=== 强制输出：手动匹配弹幕按钮被点击！ ===');
                         final rootContext =
                             Navigator.of(context, rootNavigator: true).context;
                         final uiThemeProvider = Provider.of<UIThemeProvider>(
@@ -399,16 +398,15 @@ class _DanmakuSettingsMenuState extends State<DanmakuSettingsMenu> {
                             await menuScope!.requestClose!();
                           }
                         }
-                        final videoState = widget.videoState;
-                        final initialVideoPath = videoState.currentVideoPath;
+                        final initialVideoPath = _controller.currentVideoPath;
                         final String? initialSearchKeyword = initialVideoPath ==
                                 null
                             ? null
                             : (initialVideoPath.startsWith('jellyfin://') ||
                                     initialVideoPath.startsWith('emby://'))
-                                ? (videoState.animeTitle?.trim().isNotEmpty ==
+                                ? (_controller.animeTitle?.trim().isNotEmpty ==
                                         true
-                                    ? videoState.animeTitle!.trim()
+                                    ? _controller.animeTitle!.trim()
                                     : null)
                                 : p.basenameWithoutExtension(initialVideoPath);
                         final result = await ManualDanmakuMatcher.instance
@@ -420,22 +418,19 @@ class _DanmakuSettingsMenuState extends State<DanmakuSettingsMenu> {
                         );
 
                         if (result != null) {
-                          if (videoState.isDisposed ||
-                              videoState.currentVideoPath != initialVideoPath) {
-                            debugPrint('视频已切换或播放器已销毁，取消加载弹幕');
+                          if (_controller.isDisposed ||
+                              _controller.currentVideoPath != initialVideoPath) {
                             return;
                           }
 
-                          // 如果用户选择了弹幕，重新加载弹幕
                           final episodeId =
                               result['episodeId']?.toString() ?? '';
                           final animeId = result['animeId']?.toString() ?? '';
 
                           if (episodeId.isNotEmpty && animeId.isNotEmpty) {
-                            // 调用新的弹幕历史同步方法来更新历史记录
                             try {
                               final currentVideoPath =
-                                  videoState.currentVideoPath;
+                                  _controller.currentVideoPath;
                               if (currentVideoPath != null) {
                                 await DanmakuHistorySync
                                     .updateHistoryWithDanmakuInfo(
@@ -447,14 +442,13 @@ class _DanmakuSettingsMenuState extends State<DanmakuSettingsMenu> {
                                       result['episodeTitle']?.toString(),
                                 );
 
-                                // 立即更新视频播放器状态中的动漫和剧集标题
-                                videoState.setAnimeTitle(
+                                _controller.setAnimeTitle(
                                     result['animeTitle']?.toString());
-                                videoState.setEpisodeTitle(
+                                _controller.setEpisodeTitle(
                                     result['episodeTitle']?.toString());
                               }
-                            } catch (e) {}
-                            videoState.loadDanmaku(episodeId, animeId);
+                            } catch (_) {}
+                            _controller.loadDanmaku(episodeId, animeId);
                           }
                         }
                       },
@@ -464,7 +458,6 @@ class _DanmakuSettingsMenuState extends State<DanmakuSettingsMenu> {
                   ],
                 ),
               ),
-              // 保存弹幕
               Padding(
                 padding: const EdgeInsets.only(left: 16, right: 16, top: 8),
                 child: Column(
@@ -505,53 +498,48 @@ class _DanmakuSettingsMenuState extends State<DanmakuSettingsMenu> {
                   ],
                 ),
               ),
-              // 弹幕屏蔽词
               Padding(
                 padding: const EdgeInsets.only(left: 16, right: 16, top: 16),
-                child: Consumer<VideoPlayerState>(
-                    builder: (context, videoState, child) {
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text(
-                            '弹幕屏蔽词',
-                            style: TextStyle(
-                              color: menuColors.foreground,
-                              fontSize: 14,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                          // 毛玻璃效果的白色添加按钮
-                          BlurButton(
-                            icon: Icons.add,
-                            text: '添加',
-                            onTap: () => _addBlockWord(),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      if (globals.isMobilePlatform)
-                        _buildMobileBlockWordInput()
-                      else
-                        _buildDesktopBlockWordInput(),
-                      if (_hasBlockWordError && _blockWordErrorMessage != null)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 4, left: 12),
-                          child: Text(
-                            _blockWordErrorMessage!,
-                            style: const TextStyle(
-                                color: Colors.redAccent, fontSize: 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          '弹幕屏蔽词',
+                          style: TextStyle(
+                            color: menuColors.foreground,
+                            fontSize: 14,
+                            fontWeight: FontWeight.bold,
                           ),
                         ),
-                      const SizedBox(height: 8),
-                      _buildBlockWordsList(),
-                      const SettingsHintText('包含屏蔽词或被正则表达式命中的弹幕将被过滤'),
-                    ],
-                  );
-                }),
+                        BlurButton(
+                          icon: Icons.add,
+                          text: '添加',
+                          onTap: _addBlockWord,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    if (globals.isMobilePlatform)
+                      _buildMobileBlockWordInput()
+                    else
+                      _buildDesktopBlockWordInput(),
+                    if (_hasBlockWordError && _blockWordErrorMessage != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4, left: 12),
+                        child: Text(
+                          _blockWordErrorMessage!,
+                          style: const TextStyle(
+                              color: Colors.redAccent, fontSize: 12),
+                        ),
+                      ),
+                    const SizedBox(height: 8),
+                    _buildBlockWordsList(),
+                    const SettingsHintText('包含屏蔽词或被正则表达式命中的弹幕将被过滤'),
+                  ],
+                ),
               ),
             ],
           ),

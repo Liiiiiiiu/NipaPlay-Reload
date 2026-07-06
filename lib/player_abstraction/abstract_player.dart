@@ -73,4 +73,13 @@ abstract class AbstractPlayer {
 
   /// 逐帧后退（暂停后后退一帧）
   void stepBackward();
+
+  /// 是否支持 remux 录制当前播放流（不含 UI 叠加层）
+  bool get supportsStreamRecording;
+
+  /// 开始录制到 [path]；返回 false 表示不支持或已在录制
+  Future<bool> startStreamRecording(String path);
+
+  /// 停止录制
+  Future<void> stopStreamRecording();
 }

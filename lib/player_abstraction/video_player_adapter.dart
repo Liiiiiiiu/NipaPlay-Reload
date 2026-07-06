@@ -1163,6 +1163,15 @@ class VideoPlayerAdapter implements AbstractPlayer, TickerProvider {
     seek(position: (currentPos - frameDuration).clamp(0, currentPos));
   }
 
+  @override
+  bool get supportsStreamRecording => false;
+
+  @override
+  Future<bool> startStreamRecording(String path) async => false;
+
+  @override
+  Future<void> stopStreamRecording() async {}
+
   // 提供详细播放技术信息（video_player能力有限，返回基础信息）
   Map<String, dynamic> getDetailedMediaInfo() {
     final Map<String, dynamic> result = {

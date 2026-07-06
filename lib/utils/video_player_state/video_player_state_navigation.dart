@@ -1088,7 +1088,7 @@ extension VideoPlayerStateNavigation on VideoPlayerState {
 
             if (shouldUiNotify) {
               _lastUiNotifyMs = nowTime;
-              _notifyListeners();
+              _publishPlaybackUiTick();
             }
           } else {
             // 错误处理逻辑（原来在10秒定时器中）
@@ -1222,7 +1222,7 @@ extension VideoPlayerStateNavigation on VideoPlayerState {
           }
           if (shouldUiNotify) {
             _lastUiNotifyMs = nowTime;
-            _notifyListeners();
+            _publishPlaybackUiTick();
           }
         }
       }
@@ -1235,5 +1235,23 @@ extension VideoPlayerStateNavigation on VideoPlayerState {
     } else {
       _uiUpdateTicker!.stop();
     }
+  }
+
+  void _publishPlaybackUiTick() {
+    final double next = _progress.clamp(0.0, 1.0);
+    if ((playbackProgress.value - next).abs() > 0.0001) {
+      playbackProgress.value = next;
+    }
+    if (!_shouldBroadcastProviderOnUiTick()) {
+      return;
+    }
+    _notifyListeners();
+  }
+
+  bool _shouldBroadcastProviderOnUiTick() {
+    if (_status != PlayerStatus.playing) {
+      return true;
+    }
+    return _showControls || _isSeeking || _isStreamRecording;
   }
 }

@@ -362,6 +362,32 @@ class _PlayVideoPageState extends State<PlayVideoPage> {
     }
   }
 
+  Future<void> _toggleStreamRecording(VideoPlayerState videoState) async {
+    try {
+      if (videoState.isStreamRecording) {
+        final path = await videoState.stopStreamRecording();
+        if (!mounted) return;
+        if (path == null || path.isEmpty) {
+          BlurSnackBar.show(context, '停止录制失败');
+          return;
+        }
+        BlurSnackBar.show(context, '录制已保存: $path');
+        return;
+      }
+
+      final path = await videoState.startStreamRecording();
+      if (!mounted) return;
+      if (path == null || path.isEmpty) {
+        BlurSnackBar.show(context, '开始录制失败');
+        return;
+      }
+      BlurSnackBar.show(context, '正在录制…');
+    } catch (e) {
+      if (!mounted) return;
+      BlurSnackBar.show(context, '录制失败: $e');
+    }
+  }
+
   bool _shouldDisableDialogDismiss(VideoPlayerState? videoState) {
     if (videoState == null) return false;
     return globals.isTabletLikeMobile && videoState.isAppBarHidden;
@@ -415,39 +441,34 @@ class _PlayVideoPageState extends State<PlayVideoPage> {
       );
     }
 
-    return Consumer<VideoPlayerState>(
-      builder: (context, videoState, child) {
-        final usesWindowHostedVideoSurface =
-            videoState.player.usesWindowOverlayVideoSurface;
-        return WillPopScope(
-          onWillPop: _handleWillPop,
-          child: AnimatedContainer(
-            duration:
-                _isExiting ? Duration.zero : const Duration(milliseconds: 300),
-            curve: Curves.easeInOut,
-            color: videoState.hasVideo &&
-                    !_isMacOSHdrTransparentFlutterEnabled &&
-                    !usesWindowHostedVideoSurface
-                ? Colors.black
-                : Colors.transparent,
-            child: Scaffold(
-              backgroundColor: Colors.transparent,
-              body: Stack(
-                fit: StackFit.expand,
-                children: [
-                  const Positioned.fill(
-                    child: VideoPlayerWidget(),
-                  ),
-                  if (videoState.hasVideo)
-                    NipaplayLargeScreenModeScope.isActiveOf(context)
-                        ? _buildLargeScreenMaterialControls(videoState)
-                        : _buildMaterialControls(videoState),
-                ],
+    return WillPopScope(
+      onWillPop: _handleWillPop,
+      child: ColoredBox(
+        color: Colors.black,
+        child: Scaffold(
+          backgroundColor: Colors.transparent,
+          body: Stack(
+            fit: StackFit.expand,
+            children: [
+              const Positioned.fill(
+                child: VideoPlayerWidget(),
               ),
-            ),
+              Selector<VideoPlayerState, bool>(
+                selector: (_, state) => state.hasVideo,
+                builder: (context, hasVideo, _) {
+                  if (!hasVideo) {
+                    return const SizedBox.shrink();
+                  }
+                  final state = context.read<VideoPlayerState>();
+                  return NipaplayLargeScreenModeScope.isActiveOf(context)
+                      ? _buildLargeScreenMaterialControls(state)
+                      : _buildMaterialControls(state);
+                },
+              ),
+            ],
           ),
-        );
-      },
+        ),
+      ),
     );
   }
 
@@ -465,6 +486,7 @@ class _PlayVideoPageState extends State<PlayVideoPage> {
   Widget _buildLargeScreenMaterialControls(VideoPlayerState videoState) {
     final bool showShareButton = SystemShareService.isSupported;
     final bool showScreenshotButton = !kIsWeb;
+    final bool showRecordingButton = videoState.supportsStreamRecording;
     final bool showAirPlayButton =
         !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
     final title = (videoState.animeTitle ?? '').trim().isNotEmpty
@@ -590,6 +612,19 @@ class _PlayVideoPageState extends State<PlayVideoPage> {
                             onPressed: () {
                               videoState.resetHideControlsTimer();
                               _captureScreenshot(videoState);
+                            },
+                          ),
+                        if (showRecordingButton)
+                          _LargeScreenPlayerBarButton(
+                            tooltip: videoState.isStreamRecording
+                                ? '停止录制'
+                                : '录制',
+                            icon: videoState.isStreamRecording
+                                ? Icons.stop_circle_outlined
+                                : Icons.fiber_manual_record,
+                            onPressed: () {
+                              videoState.resetHideControlsTimer();
+                              unawaited(_toggleStreamRecording(videoState));
                             },
                           ),
                         if (showShareButton)
@@ -795,11 +830,14 @@ class _PlayVideoPageState extends State<PlayVideoPage> {
     final bool showShareButton =
         SystemShareService.isSupported && !globals.isDesktop;
     final bool showScreenshotButton = !kIsWeb && globals.isMobilePlatform;
+    final bool showRecordingButton =
+        videoState.supportsStreamRecording && globals.isMobilePlatform;
     final bool showAirPlayButton =
         !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
 
     final int rightButtonCount = (showAirPlayButton ? 1 : 0) +
         (showScreenshotButton ? 1 : 0) +
+        (showRecordingButton ? 1 : 0) +
         (showShareButton ? 1 : 0);
     final double rightButtonsWidth = rightButtonCount > 0
         ? rightButtonCount * 42.0 + (rightButtonCount - 1) * 12.0
@@ -977,6 +1015,21 @@ class _PlayVideoPageState extends State<PlayVideoPage> {
                           onPressed: () {
                             videoState.resetHideControlsTimer();
                             _captureScreenshot(videoState);
+                          },
+                        ),
+                      ],
+                      if (showRecordingButton) ...[
+                        const SizedBox(width: 12),
+                        ShadowActionButton(
+                          tooltip: videoState.isStreamRecording
+                              ? '停止录制'
+                              : '录制',
+                          icon: videoState.isStreamRecording
+                              ? Icons.stop_circle_outlined
+                              : Icons.fiber_manual_record,
+                          onPressed: () {
+                            videoState.resetHideControlsTimer();
+                            unawaited(_toggleStreamRecording(videoState));
                           },
                         ),
                       ],

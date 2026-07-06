@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io' as io;
 
 import 'package:file_selector/file_selector.dart';
+import 'package:nipaplay/player_menu/player_menu_pane_controllers.dart';
 import 'package:nipaplay/themes/cupertino/cupertino_imports.dart';
 
 import 'package:nipaplay/services/manual_danmaku_matcher.dart';
@@ -36,9 +37,18 @@ class _CupertinoDanmakuSettingsPaneState
   final TextEditingController _blockWordController = TextEditingController();
   String? _blockWordError;
   bool _isSavingDanmaku = false;
+  late final DanmakuSettingsPaneController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller =
+        DanmakuSettingsPaneController(videoState: widget.videoState);
+  }
 
   @override
   void dispose() {
+    _controller.dispose();
     _blockWordController.dispose();
     super.dispose();
   }
@@ -50,12 +60,12 @@ class _CupertinoDanmakuSettingsPaneState
       return;
     }
 
-    if (widget.videoState.danmakuBlockWords.contains(word)) {
+    if (_controller.blockWords.contains(word)) {
       setState(() => _blockWordError = '该屏蔽词已存在');
       return;
     }
 
-    widget.videoState.addDanmakuBlockWord(word);
+    _controller.addBlockWord(word);
     setState(() {
       _blockWordController.clear();
       _blockWordError = null;
@@ -63,14 +73,13 @@ class _CupertinoDanmakuSettingsPaneState
   }
 
   Future<void> _handleManualMatch() async {
-    final videoState = widget.videoState;
-    final initialVideoPath = videoState.currentVideoPath;
+    final initialVideoPath = _controller.currentVideoPath;
     final String? initialSearchKeyword = initialVideoPath == null
         ? null
         : (initialVideoPath.startsWith('jellyfin://') ||
                 initialVideoPath.startsWith('emby://'))
-            ? (videoState.animeTitle?.trim().isNotEmpty == true
-                ? videoState.animeTitle!.trim()
+            ? (_controller.animeTitle?.trim().isNotEmpty == true
+                ? _controller.animeTitle!.trim()
                 : null)
             : p.basenameWithoutExtension(initialVideoPath);
     final result = await ManualDanmakuMatcher.instance.showManualMatchDialog(
@@ -79,8 +88,8 @@ class _CupertinoDanmakuSettingsPaneState
     );
     if (result == null) return;
 
-    if (videoState.isDisposed ||
-        videoState.currentVideoPath != initialVideoPath) {
+    if (_controller.isDisposed ||
+        _controller.currentVideoPath != initialVideoPath) {
       debugPrint('视频已切换或播放器已销毁，取消加载弹幕');
       return;
     }
@@ -96,7 +105,7 @@ class _CupertinoDanmakuSettingsPaneState
     }
 
     try {
-      final currentPath = videoState.currentVideoPath;
+      final currentPath = _controller.currentVideoPath;
       if (currentPath != null) {
         await DanmakuHistorySync.updateHistoryWithDanmakuInfo(
           videoPath: currentPath,
@@ -105,12 +114,12 @@ class _CupertinoDanmakuSettingsPaneState
           animeTitle: result['animeTitle']?.toString(),
           episodeTitle: result['episodeTitle']?.toString(),
         );
-        videoState.setAnimeTitle(result['animeTitle']?.toString() ?? '');
-        videoState.setEpisodeTitle(result['episodeTitle']?.toString() ?? '');
+        _controller.setAnimeTitle(result['animeTitle']?.toString() ?? '');
+        _controller.setEpisodeTitle(result['episodeTitle']?.toString() ?? '');
       }
     } catch (_) {}
 
-    videoState.loadDanmaku(episodeId, animeId);
+    _controller.loadDanmaku(episodeId, animeId);
     if (mounted) {
       BlurSnackBar.show(context, '已开始加载弹幕');
     }
@@ -119,7 +128,7 @@ class _CupertinoDanmakuSettingsPaneState
   Future<void> _saveDanmaku(_DanmakuExportFormat format) async {
     if (_isSavingDanmaku) return;
 
-    final exportList = widget.videoState.collectDanmakuForExport();
+    final exportList = _controller.collectForExport();
     if (exportList.isEmpty) {
       _showMessage('当前没有可保存的弹幕');
       return;
@@ -129,7 +138,7 @@ class _CupertinoDanmakuSettingsPaneState
     try {
       final extension = format == _DanmakuExportFormat.xml ? 'xml' : 'json';
       final fileName =
-          _buildDanmakuExportFileName(widget.videoState, extension);
+          _buildDanmakuExportFileName(_controller, extension);
       final savePath = await getSaveLocation(
         suggestedName: fileName,
         acceptedTypeGroups: [
@@ -143,8 +152,8 @@ class _CupertinoDanmakuSettingsPaneState
       if (savePath == null) return;
 
       final content = format == _DanmakuExportFormat.xml
-          ? widget.videoState.buildDanmakuXmlExport(exportList)
-          : widget.videoState.buildDanmakuJsonExport(exportList);
+          ? _controller.buildXmlExport(exportList)
+          : _controller.buildJsonExport(exportList);
       final file = io.File(savePath.path);
       await file.writeAsString(content, encoding: utf8);
 
@@ -159,13 +168,13 @@ class _CupertinoDanmakuSettingsPaneState
   }
 
   String _buildDanmakuExportFileName(
-    VideoPlayerState videoState,
+    DanmakuSettingsPaneController controller,
     String extension,
   ) {
-    final title = videoState.animeTitle?.trim();
-    final fallback = videoState.currentVideoPath == null
+    final title = controller.animeTitle?.trim();
+    final fallback = controller.currentVideoPath == null
         ? 'danmaku'
-        : p.basenameWithoutExtension(videoState.currentVideoPath!);
+        : p.basenameWithoutExtension(controller.currentVideoPath!);
     final baseName = (title == null || title.isEmpty) ? fallback : title;
     final timestamp = _formatTimestamp(DateTime.now());
     return '${baseName}_danmaku_$timestamp.$extension';
@@ -188,7 +197,10 @@ class _CupertinoDanmakuSettingsPaneState
 
   @override
   Widget build(BuildContext context) {
-    return CupertinoBottomSheetContentLayout(
+    return ListenableBuilder(
+      listenable: _controller,
+      builder: (context, _) {
+        return CupertinoBottomSheetContentLayout(
       sliversBuilder: (context, topSpacing) => [
         SliverPadding(
           padding: EdgeInsets.fromLTRB(20, topSpacing, 20, 12),
@@ -225,8 +237,8 @@ class _CupertinoDanmakuSettingsPaneState
                   context,
                   title: '显示弹幕',
                   subtitle: '在画面上渲染实时弹幕',
-                  value: widget.videoState.danmakuVisible,
-                  onChanged: widget.videoState.setDanmakuVisible,
+                  value: _controller.visible,
+                  onChanged: _controller.setVisible,
                 ),
                 _buildSwitchTile(
                   context,
@@ -274,33 +286,33 @@ class _CupertinoDanmakuSettingsPaneState
                   context,
                   title: '透明度',
                   description:
-                      '${(widget.videoState.danmakuOpacity * 100).round()}%',
-                  value: widget.videoState.danmakuOpacity,
+                      '${(_controller.opacity * 100).round()}%',
+                  value: _controller.opacity,
                   min: 0.0,
                   max: 1.0,
                   divisions: 20,
-                  onChanged: widget.videoState.setDanmakuOpacity,
+                  onChanged: _controller.setOpacity,
                 ),
                 _buildSliderTile(
                   context,
                   title: '字体大小',
-                  description: '${widget.videoState.danmakuFontSize.round()}px',
-                  value: widget.videoState.danmakuFontSize,
+                  description: '${_controller.configuredFontSize.round()}px',
+                  value: _controller.configuredFontSize,
                   min: 12.0,
                   max: 36.0,
                   divisions: 24,
-                  onChanged: widget.videoState.setDanmakuFontSize,
+                  onChanged: _controller.setFontSize,
                 ),
                 _buildSliderTile(
                   context,
                   title: '滚动速度',
                   description:
-                      '${widget.videoState.danmakuSpeedMultiplier.toStringAsFixed(2)}x',
-                  value: widget.videoState.danmakuSpeedMultiplier,
+                      '${_controller.speedMultiplier.toStringAsFixed(2)}x',
+                  value: _controller.speedMultiplier,
                   min: 0.5,
                   max: 2.0,
                   divisions: 15,
-                  onChanged: widget.videoState.setDanmakuSpeedMultiplier,
+                  onChanged: _controller.setSpeedMultiplier,
                 ),
                 if (DanmakuKernelFactory.getKernelType() ==
                     DanmakuRenderEngine.dfmPlus)
@@ -364,6 +376,8 @@ class _CupertinoDanmakuSettingsPaneState
           child: CupertinoPaneBackButton(onPressed: widget.onBack),
         ),
       ],
+    );
+      },
     );
   }
 
@@ -431,7 +445,7 @@ class _CupertinoDanmakuSettingsPaneState
   }
 
   Widget _buildBlockWordWrap(BuildContext context) {
-    if (widget.videoState.danmakuBlockWords.isEmpty) {
+    if (_controller.blockWords.isEmpty) {
       return Text(
         '尚未添加屏蔽词',
         style: CupertinoTheme.of(context).textTheme.textStyle.copyWith(
@@ -444,7 +458,7 @@ class _CupertinoDanmakuSettingsPaneState
     return Wrap(
       spacing: 8,
       runSpacing: 8,
-      children: widget.videoState.danmakuBlockWords.map((word) {
+      children: _controller.blockWords.map((word) {
         return Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
           decoration: BoxDecoration(
@@ -459,7 +473,7 @@ class _CupertinoDanmakuSettingsPaneState
               Text(_getDisplayText(word)),
               const SizedBox(width: 6),
               GestureDetector(
-                onTap: () => widget.videoState.removeDanmakuBlockWord(word),
+                onTap: () => _controller.removeBlockWord(word),
                 child: const Icon(
                   CupertinoIcons.clear_circled_solid,
                   size: 18,

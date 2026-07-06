@@ -102,4 +102,47 @@ class MediaSourceUtils {
     }
     return normalized;
   }
+
+  /// 本机磁盘上的媒体路径（非 Jellyfin/Emby/HTTP/SMB/WebDAV 等远程源）
+  static bool isLocalFilesystemPath(String? filePath) {
+    if (filePath == null || filePath.isEmpty) return false;
+    if (isNetworkStreamUrl(filePath)) return false;
+    final lower = filePath.toLowerCase();
+    if (lower.startsWith('jellyfin://') || lower.startsWith('emby://')) {
+      return false;
+    }
+    if (isSmbPath(filePath) || isWebDavPath(filePath)) return false;
+    return true;
+  }
+
+  /// http(s)/rtmp/rtsp 等可直接交给播放器的串流地址
+  static bool isNetworkStreamUrl(String? url) {
+    if (url == null || url.isEmpty) return false;
+    final uri = Uri.tryParse(url.trim());
+    if (uri == null || !uri.hasScheme) return false;
+    switch (uri.scheme.toLowerCase()) {
+      case 'http':
+      case 'https':
+      case 'rtmp':
+      case 'rtmps':
+      case 'rtsp':
+        return uri.host.isNotEmpty;
+      default:
+        return false;
+    }
+  }
+
+  /// 从串流 URL 生成录制文件名前缀
+  static String recordingBaseNameFromStreamUrl(String url) {
+    final uri = Uri.tryParse(url.trim());
+    if (uri == null) return 'stream';
+    final pathBase = uri.pathSegments.isNotEmpty
+        ? uri.pathSegments.last
+        : '';
+    final withoutQuery = pathBase.split('?').first;
+    final stem = withoutQuery.isNotEmpty
+        ? withoutQuery.replaceAll(RegExp(r'\.[a-z0-9]{2,5}$', caseSensitive: false), '')
+        : uri.host;
+    return stem.isNotEmpty ? stem : 'stream';
+  }
 }

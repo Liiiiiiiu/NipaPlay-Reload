@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
-import 'package:provider/provider.dart';
+import 'package:nipaplay/player_menu/player_menu_pane_controllers.dart';
 import 'package:nipaplay/utils/video_player_state.dart';
+import 'package:provider/provider.dart';
 import 'base_settings_menu.dart';
 import 'player_menu_theme.dart';
 import 'package:nipaplay/themes/nipaplay/widgets/blur_snackbar.dart';
@@ -26,15 +27,28 @@ class DanmakuTracksMenu extends StatefulWidget {
 
 class _DanmakuTracksMenuState extends State<DanmakuTracksMenu> {
   bool _isLoadingLocalDanmaku = false;
+  DanmakuTracksPaneController? _controller;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _controller ??= DanmakuTracksPaneController(
+      videoState: context.read<VideoPlayerState>(),
+    );
+  }
+
+  @override
+  void dispose() {
+    _controller?.dispose();
+    super.dispose();
+  }
 
   // 加载本地JSON弹幕文件
   Future<void> _loadLocalDanmakuFile() async {
     if (_isLoadingLocalDanmaku) return;
 
-    // 重要：此菜单可能会因右侧控件自动隐藏而被销毁（鼠标移出/弹窗/文件选择器等）。
-    // 为了避免“控件消失就加载失败”，提前拿到 videoState，后续不再依赖 context/provider。
-    final videoState = Provider.of<VideoPlayerState>(context, listen: false);
-    final initialVideoPath = videoState.currentVideoPath;
+    final controller = _controller!;
+    final initialVideoPath = controller.currentVideoPath;
 
     if (mounted) {
       setState(() {
@@ -70,8 +84,8 @@ class _DanmakuTracksMenuState extends State<DanmakuTracksMenu> {
       // 用户取消选择
       if (file == null) return;
 
-      if (videoState.isDisposed ||
-          videoState.currentVideoPath != initialVideoPath) {
+      if (controller.isDisposed ||
+          controller.currentVideoPath != initialVideoPath) {
         debugPrint('视频已切换或播放器已销毁，取消加载本地弹幕');
         return;
       }
@@ -126,18 +140,18 @@ class _DanmakuTracksMenuState extends State<DanmakuTracksMenu> {
         throw Exception('弹幕文件中没有弹幕数据');
       }
 
-      final localTrackCount = videoState.danmakuTracks.values
+      final localTrackCount = controller.tracks.values
           .where((track) => track['source'] == 'local')
           .length;
       final trackName = '本地弹幕${localTrackCount + 1}';
 
       // 添加弹幕轨道
-      if (videoState.isDisposed ||
-          videoState.currentVideoPath != initialVideoPath) {
+      if (controller.isDisposed ||
+          controller.currentVideoPath != initialVideoPath) {
         debugPrint('视频已切换或播放器已销毁，取消加载本地弹幕');
         return;
       }
-      await videoState.loadDanmakuFromLocal(jsonData, trackName: trackName);
+      await controller.loadFromLocal(jsonData, trackName: trackName);
 
       if (mounted) {
         BlurSnackBar.show(context, '弹幕轨道添加成功，共${comments.length}条弹幕');
@@ -162,13 +176,14 @@ class _DanmakuTracksMenuState extends State<DanmakuTracksMenu> {
 
   @override
   Widget build(BuildContext context) {
-    return Consumer<VideoPlayerState>(
-      builder: (context, videoState, child) {
+    final controller = _controller!;
+    return ListenableBuilder(
+      listenable: controller,
+      builder: (context, _) {
         final menuColors = PlayerMenuTheme.colorsOf(context);
-        final tracks = videoState.danmakuTracks;
-        final trackEnabled = videoState.danmakuTrackEnabled;
-        final totalDanmakuCount = videoState.totalDanmakuCount;
-        final filteredDanmakuCount = videoState.danmakuList.length;
+        final tracks = controller.tracks;
+        final totalDanmakuCount = controller.totalCount;
+        final filteredDanmakuCount = controller.filteredCount;
 
         return BaseSettingsMenu(
           title: '弹幕轨道',
@@ -244,7 +259,7 @@ class _DanmakuTracksMenuState extends State<DanmakuTracksMenu> {
                 if (trackId == 'timeline')
                   return const SizedBox.shrink(); // 不在列表中显示时间轴轨道
                 final trackData = entry.value;
-                final isEnabled = trackEnabled[trackId] ?? false;
+                final isEnabled = controller.isTrackEnabled(trackId);
                 final trackName = trackData['name'] as String;
                 final source = trackData['source'] as String;
                 final count = trackData['count'] as int;
@@ -266,7 +281,7 @@ class _DanmakuTracksMenuState extends State<DanmakuTracksMenu> {
                   color: Colors.transparent,
                   child: InkWell(
                     onTap: () =>
-                        videoState.toggleDanmakuTrack(trackId, !isEnabled),
+                        controller.toggleTrack(trackId, !isEnabled),
                     child: Container(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 16,
@@ -335,8 +350,7 @@ class _DanmakuTracksMenuState extends State<DanmakuTracksMenu> {
                           if (source == 'local')
                             IconButton(
                               tooltip: '删除弹幕轨道',
-                              onPressed: () =>
-                                  videoState.removeDanmakuTrack(trackId),
+                              onPressed: () => controller.removeTrack(trackId),
                               padding: const EdgeInsets.all(4),
                               constraints: const BoxConstraints(
                                 minWidth: 28,

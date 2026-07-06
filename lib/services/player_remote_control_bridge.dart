@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:nipaplay/models/jellyfin_transcode_settings.dart';
+import 'package:nipaplay/player_menu/player_parameter_registry.dart';
+import 'package:nipaplay/media_server/media_server_facade.dart';
 import 'package:nipaplay/player_abstraction/player_factory.dart';
 import 'package:nipaplay/player_menu/player_menu_definition_builder.dart';
 import 'package:nipaplay/player_menu/player_menu_models.dart';
@@ -852,7 +854,23 @@ class PlayerRemoteControlBridge {
       );
     }
 
-    return params;
+    return params
+        .followedBy(
+          PlayerParameterRegistry.buildParameters(
+            state,
+            paneId: paneId,
+            visiblePaneIds: visiblePaneIds,
+          ),
+        )
+        .fold<Map<String, Map<String, dynamic>>>(
+          {},
+          (map, entry) {
+            map[entry['key'] as String] = entry;
+            return map;
+          },
+        )
+        .values
+        .toList(growable: false);
   }
 
   Future<void> _setParameter(
@@ -868,6 +886,10 @@ class PlayerRemoteControlBridge {
       final trackId = key.split('::').last;
       final enabled = _asBool(value, fallback: true);
       state.toggleDanmakuTrack(trackId, enabled);
+      return;
+    }
+
+    if (await PlayerParameterRegistry.tryApply(state, key, value)) {
       return;
     }
 

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io' as io;
 
 import 'package:file_selector/file_selector.dart';
+import 'package:nipaplay/player_menu/player_menu_pane_controllers.dart';
 import 'package:nipaplay/themes/cupertino/cupertino_imports.dart';
 
 import 'package:nipaplay/themes/cupertino/widgets/cupertino_bottom_sheet.dart';
@@ -28,6 +29,19 @@ class CupertinoDanmakuTracksPane extends StatefulWidget {
 class _CupertinoDanmakuTracksPaneState
     extends State<CupertinoDanmakuTracksPane> {
   bool _isLoadingLocal = false;
+  late final DanmakuTracksPaneController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = DanmakuTracksPaneController(videoState: widget.videoState);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
 
   Future<void> _loadLocalDanmakuFile() async {
     if (_isLoadingLocal) return;
@@ -75,12 +89,12 @@ class _CupertinoDanmakuTracksPaneState
         throw Exception('弹幕文件中没有弹幕数据');
       }
 
-      final localTrackCount = widget.videoState.danmakuTracks.values
+      final localTrackCount = _controller.tracks.values
           .where((track) => track['source'] == 'local')
           .length;
       final trackName = '本地弹幕${localTrackCount + 1}';
 
-      await widget.videoState.loadDanmakuFromLocal(
+      await _controller.loadFromLocal(
         jsonData,
         trackName: trackName,
       );
@@ -122,7 +136,10 @@ class _CupertinoDanmakuTracksPaneState
 
   @override
   Widget build(BuildContext context) {
-    return CupertinoBottomSheetContentLayout(
+    return ListenableBuilder(
+      listenable: _controller,
+      builder: (context, _) {
+        return CupertinoBottomSheetContentLayout(
       sliversBuilder: (context, topSpacing) => [
         SliverPadding(
           padding: EdgeInsets.fromLTRB(20, topSpacing, 20, 12),
@@ -157,15 +174,15 @@ class _CupertinoDanmakuTracksPaneState
               children: [
                 CupertinoListTile(
                   title: Text(
-                    widget.videoState.animeTitle ?? '未加载弹幕',
+                    _controller.animeTitle ?? '未加载弹幕',
                   ),
                   subtitle: Text(
-                    widget.videoState.episodeTitle ?? '暂无弹幕信息',
+                    _controller.episodeTitle ?? '暂无弹幕信息',
                   ),
                   trailing: Text(
-                    widget.videoState.danmakuList.isEmpty
+                    _controller.filteredCount == 0
                         ? '0条'
-                        : '${widget.videoState.danmakuList.length}条',
+                        : '${_controller.filteredCount}条',
                     style:
                         CupertinoTheme.of(context).textTheme.textStyle.copyWith(
                               color: CupertinoColors.secondaryLabel
@@ -216,6 +233,8 @@ class _CupertinoDanmakuTracksPaneState
           child: CupertinoPaneBackButton(onPressed: widget.onBack),
         ),
       ],
+    );
+      },
     );
   }
 

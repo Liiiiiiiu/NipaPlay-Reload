@@ -438,9 +438,9 @@ extension VideoPlayerStatePreferences on VideoPlayerState {
   }
 
   // 在文件选择后立即设置加载状态，显示加载界面
-  void setPreInitLoadingState(String message) {
+  void setPreInitLoadingState(String message, {bool resetState = false}) {
     _statusMessages.clear(); // 清除之前的状态消息
-    _setStatus(PlayerStatus.loading, message: message, resetState: true);
+    _setStatus(PlayerStatus.loading, message: message, resetState: resetState);
     // 确保状态变更立即生效
     _notifyListeners();
   }
@@ -1021,6 +1021,12 @@ extension VideoPlayerStatePreferences on VideoPlayerState {
       }
 
       if (shaderPaths.isEmpty) {
+        if (!upscaleEnabled) {
+          // ponytail: 全关时不要动 mpv scale/deband，避免加载完成后画面变色
+          _anime4kShaderPaths = const <String>[];
+          _crtShaderPaths = const <String>[];
+          return;
+        }
         _applyAnime4KMpvTuning(enable: false);
         try {
           player.setProperty('glsl-shaders', '');

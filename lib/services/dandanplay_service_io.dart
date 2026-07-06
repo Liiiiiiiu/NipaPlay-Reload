@@ -57,6 +57,7 @@ class DandanplayService {
   static final Map<int, Future<Map<String, dynamic>>> _bangumiDetailsInFlight =
       {};
   static int _bangumiDetailsCacheEpoch = 0;
+  static bool _initialized = false;
   static bool get isLoggedIn => _isLoggedIn;
   static String? get userName => _userName;
   static String? get screenName => _screenName;
@@ -146,6 +147,8 @@ class DandanplayService {
   }
 
   static Future<void> initialize() async {
+    if (_initialized) return;
+    _initialized = true;
     final prefs = await SharedPreferences.getInstance();
     _isLoggedIn = prefs.getBool('dandanplay_logged_in') ?? false;
     _userName = prefs.getString('dandanplay_username');

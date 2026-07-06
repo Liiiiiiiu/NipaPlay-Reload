@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:nipaplay/player_menu/player_menu_pane_controllers.dart';
 import 'package:nipaplay/themes/cupertino/cupertino_imports.dart';
 
 import 'package:nipaplay/themes/cupertino/widgets/cupertino_bottom_sheet.dart';
@@ -22,6 +23,7 @@ class CupertinoDanmakuListPane extends StatefulWidget {
 }
 
 class _CupertinoDanmakuListPaneState extends State<CupertinoDanmakuListPane> {
+  late final DanmakuListPaneController _controller;
   final ScrollController _scrollController = ScrollController();
 
   List<Map<String, dynamic>> _allDanmakus = [];
@@ -44,6 +46,8 @@ class _CupertinoDanmakuListPaneState extends State<CupertinoDanmakuListPane> {
   @override
   void initState() {
     super.initState();
+    _controller =
+        DanmakuListPaneController(videoState: widget.videoState);
     _loadDanmaku();
     _scrollController.addListener(_handleScroll);
     _refreshTimer = Timer.periodic(const Duration(milliseconds: 500), (_) {
@@ -53,6 +57,7 @@ class _CupertinoDanmakuListPaneState extends State<CupertinoDanmakuListPane> {
 
   @override
   void dispose() {
+    _controller.dispose();
     _refreshTimer?.cancel();
     _scrollController.dispose();
     super.dispose();
@@ -87,8 +92,10 @@ class _CupertinoDanmakuListPaneState extends State<CupertinoDanmakuListPane> {
     });
 
     try {
-      final danmakus =
-          List<Map<String, dynamic>>.from(widget.videoState.danmakuList);
+      final danmakus = _showFiltered
+          ? List<Map<String, dynamic>>.from(_controller.videoState.danmakuList)
+          : List<Map<String, dynamic>>.from(_controller.filteredList());
+
       if (danmakus.isEmpty) {
         setState(() {
           _isLoading = false;
@@ -103,17 +110,13 @@ class _CupertinoDanmakuListPaneState extends State<CupertinoDanmakuListPane> {
         return timeA.compareTo(timeB);
       });
 
-      _allDanmakus = _showFiltered
-          ? danmakus
-          : danmakus.where(_isDanmakuVisible).toList();
+      _allDanmakus = danmakus;
 
       setState(() {
         _isLoading = false;
       });
 
-      final nearest = _findNearestDanmakuIndex(
-        widget.videoState.position.inMilliseconds,
-      );
+      final nearest = _findNearestDanmakuIndex(_controller.positionMs);
       _initializeWindow(nearest);
     } catch (e) {
       setState(() {
@@ -128,11 +131,8 @@ class _CupertinoDanmakuListPaneState extends State<CupertinoDanmakuListPane> {
     return (double.tryParse(timeStr) ?? 0) * 1000 ~/ 1;
   }
 
-  bool _isDanmakuVisible(Map<String, dynamic> danmaku) {
-    final text = danmaku['content']?.toString() ?? '';
-    return !widget.videoState.danmakuBlockWords
-        .any((word) => text.contains(word));
-  }
+  bool _isDanmakuVisible(Map<String, dynamic> danmaku) =>
+      !_controller.shouldBlock(danmaku);
 
   String _formatTime(int timeMs) {
     final totalSeconds = timeMs ~/ 1000;
@@ -191,7 +191,7 @@ class _CupertinoDanmakuListPaneState extends State<CupertinoDanmakuListPane> {
 
   void _updateCurrentDanmaku() {
     if (_allDanmakus.isEmpty) return;
-    _currentTimeMs = widget.videoState.position.inMilliseconds;
+    _currentTimeMs = _controller.positionMs;
     final globalIndex = _findNearestDanmakuIndex(_currentTimeMs);
     final localIndex = globalIndex - _windowStartIndex;
     final bool insideWindow =
@@ -224,7 +224,7 @@ class _CupertinoDanmakuListPaneState extends State<CupertinoDanmakuListPane> {
   }
 
   void _seekToTime(int timeMs) {
-    widget.videoState.seekTo(Duration(milliseconds: timeMs));
+    _controller.seekTo(Duration(milliseconds: timeMs));
   }
 
   @override

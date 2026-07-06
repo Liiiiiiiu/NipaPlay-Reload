@@ -106,6 +106,15 @@ class MdkPlayerAdapter implements AbstractPlayer {
   @override
   void stepBackward() {}
 
+  @override
+  bool get supportsStreamRecording => false;
+
+  @override
+  Future<bool> startStreamRecording(String path) async => false;
+
+  @override
+  Future<void> stopStreamRecording() async {}
+
   // 详细播放技术信息（不支持MDK的平台返回空）
   Map<String, dynamic> getDetailedMediaInfo() => const <String, dynamic>{};
 }

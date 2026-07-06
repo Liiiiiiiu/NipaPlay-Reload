@@ -27,21 +27,12 @@ class PagePrewarmer {
   bool _isInitialized = false;
   bool _isPrewarmingActive = false;
   
-  /// 初始化预热服务
+  /// 初始化预热服务（main.dart 已初始化 Dandanplay/Bangumi，此处只做缓存修复）
   Future<void> initialize() async {
     if (_isInitialized) return;
-    
+
     debugPrint('[页面预热] 初始化预热服务');
-    
-    // 初始化弹弹play服务（确保token、API密钥等已就绪）
-    await DandanplayService.initialize();
-    
-    // 初始化番剧服务
-    await BangumiService.instance.initialize();
-    
-    // 检查并修复旧格式的番剧缓存
     await _checkAndFixAnimeCache();
-    
     _isInitialized = true;
     debugPrint('[页面预热] 预热服务初始化完成');
   }

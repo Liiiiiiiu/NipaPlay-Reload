@@ -2,13 +2,14 @@ import 'dart:ui';
 
 import 'package:flutter/material.dart';
 import 'package:nipaplay/themes/nipaplay/widgets/large_screen_focusable_action.dart';
+import 'package:nipaplay/player_menu/player_menu_pane_controllers.dart';
 import 'package:nipaplay/utils/app_accent_color.dart';
 import 'package:nipaplay/utils/video_player_state.dart';
 import 'package:provider/provider.dart';
 
 const double kNipaplayLargeScreenPlayerMenuPanelWidth = 430;
 
-class NipaplayLargeScreenPlayerMenuPanel extends StatelessWidget {
+class NipaplayLargeScreenPlayerMenuPanel extends StatefulWidget {
   const NipaplayLargeScreenPlayerMenuPanel({
     super.key,
     required this.isDarkMode,
@@ -19,19 +20,49 @@ class NipaplayLargeScreenPlayerMenuPanel extends StatelessWidget {
   final VoidCallback onRequestClose;
 
   @override
+  State<NipaplayLargeScreenPlayerMenuPanel> createState() =>
+      _NipaplayLargeScreenPlayerMenuPanelState();
+}
+
+class _NipaplayLargeScreenPlayerMenuPanelState
+    extends State<NipaplayLargeScreenPlayerMenuPanel> {
+  DanmakuSettingsPaneController? _danmakuController;
+  VideoPlayerState? _boundVideoState;
+
+  void _ensureDanmakuController(VideoPlayerState videoState) {
+    if (!identical(_boundVideoState, videoState)) {
+      _danmakuController?.dispose();
+      _danmakuController =
+          DanmakuSettingsPaneController(videoState: videoState);
+      _boundVideoState = videoState;
+    }
+  }
+
+  @override
+  void dispose() {
+    _danmakuController?.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final textColor = isDarkMode ? Colors.white : const Color(0xFF161922);
+    final textColor = widget.isDarkMode ? Colors.white : const Color(0xFF161922);
     return ClipRect(
       child: BackdropFilter(
         filter: ImageFilter.blur(sigmaX: 28, sigmaY: 28),
         child: Container(
           width: kNipaplayLargeScreenPlayerMenuPanelWidth,
-          color: isDarkMode
+          color: widget.isDarkMode
               ? Colors.black.withValues(alpha: 0.62)
               : Colors.white.withValues(alpha: 0.82),
           padding: const EdgeInsets.fromLTRB(20, 72, 20, 72),
           child: Consumer<VideoPlayerState>(
             builder: (context, videoState, _) {
+              _ensureDanmakuController(videoState);
+              final danmaku = _danmakuController!;
+              return ListenableBuilder(
+                listenable: danmaku,
+                builder: (context, _) {
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -64,7 +95,7 @@ class NipaplayLargeScreenPlayerMenuPanel extends StatelessWidget {
                       _LargeScreenPlayerMenuIconButton(
                         icon: Icons.close_rounded,
                         label: '关闭',
-                        onPressed: onRequestClose,
+                        onPressed: widget.onRequestClose,
                       ),
                     ],
                   ),
@@ -100,21 +131,21 @@ class NipaplayLargeScreenPlayerMenuPanel extends StatelessWidget {
                             _LargeScreenPlayerMenuSwitchTile(
                               icon: Icons.chat_bubble_outline_rounded,
                               title: '显示弹幕',
-                              value: videoState.danmakuVisible,
-                              onPressed: videoState.toggleDanmakuVisible,
+                              value: danmaku.visible,
+                              onPressed: danmaku.toggleVisible,
                             ),
                             _LargeScreenPlayerMenuStepperTile(
                               icon: Icons.opacity_rounded,
                               title: '弹幕不透明度',
                               valueLabel:
-                                  '${(videoState.danmakuOpacity * 100).round()}%',
-                              onDecrease: () => videoState.setDanmakuOpacity(
-                                (videoState.danmakuOpacity - 0.1)
+                                  '${(danmaku.opacity * 100).round()}%',
+                              onDecrease: () => danmaku.setOpacity(
+                                (danmaku.opacity - 0.1)
                                     .clamp(0.1, 1.0)
                                     .toDouble(),
                               ),
-                              onIncrease: () => videoState.setDanmakuOpacity(
-                                (videoState.danmakuOpacity + 0.1)
+                              onIncrease: () => danmaku.setOpacity(
+                                (danmaku.opacity + 0.1)
                                     .clamp(0.1, 1.0)
                                     .toDouble(),
                               ),
@@ -122,21 +153,21 @@ class NipaplayLargeScreenPlayerMenuPanel extends StatelessWidget {
                             _LargeScreenPlayerMenuStepperTile(
                               icon: Icons.format_size_rounded,
                               title: '弹幕字号',
-                              valueLabel: videoState.danmakuFontSize <= 0
+                              valueLabel: danmaku.configuredFontSize <= 0
                                   ? '默认'
-                                  : videoState.danmakuFontSize
+                                  : danmaku.configuredFontSize
                                       .toStringAsFixed(0),
-                              onDecrease: () => videoState.setDanmakuFontSize(
-                                (videoState.danmakuFontSize <= 0
+                              onDecrease: () => danmaku.setFontSize(
+                                (danmaku.configuredFontSize <= 0
                                         ? 24
-                                        : videoState.danmakuFontSize - 2)
+                                        : danmaku.configuredFontSize - 2)
                                     .clamp(12, 72)
                                     .toDouble(),
                               ),
-                              onIncrease: () => videoState.setDanmakuFontSize(
-                                (videoState.danmakuFontSize <= 0
+                              onIncrease: () => danmaku.setFontSize(
+                                (danmaku.configuredFontSize <= 0
                                         ? 28
-                                        : videoState.danmakuFontSize + 2)
+                                        : danmaku.configuredFontSize + 2)
                                     .clamp(12, 72)
                                     .toDouble(),
                               ),
@@ -200,6 +231,8 @@ class NipaplayLargeScreenPlayerMenuPanel extends StatelessWidget {
                     ),
                   ),
                 ],
+              );
+                },
               );
             },
           ),

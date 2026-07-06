@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter/services.dart';
@@ -227,6 +228,7 @@ class MediaKitPlayerAdapter implements AbstractPlayer, TickerProvider {
   // 正常播放纯墙钟插值，永不被 mpv 真实 position 校正 → 与 mpv 漂移 → 下游 big-fwd snap → 回弹。
   StreamSubscription<Duration>? _positionSubscription;
   bool _isDisposed = false;
+  String? _streamRecordingPath;
   // MKV 章节列表是否已成功获取过（用于 _refreshChapters 去重，避免 duration
   // stream 每次触发都重复 getProperty chapter-list）。切集时在 _openMainMedia
   // 重置为 false。
@@ -319,6 +321,7 @@ class MediaKitPlayerAdapter implements AbstractPlayer, TickerProvider {
     }
     _initializeHardwareDecoding();
     _initializeCodecs();
+    _applyLinuxTextureSdrColorOptions();
     unawaited(_setupSubtitleFonts());
     _controller?.waitUntilFirstFrameRendered.then((_) {
       _updateTextureIdFromController();
@@ -826,6 +829,20 @@ class MediaKitPlayerAdapter implements AbstractPlayer, TickerProvider {
       setDecoders(PlayerMediaType.video, videoDecoders);
     } catch (e) {
       debugPrint('设置解码器失败: $e');
+    }
+  }
+
+  void _applyLinuxTextureSdrColorOptions() {
+    if (!Platform.isLinux || _prefersPlatformVideoSurface) {
+      return;
+    }
+    // ponytail: Linux 纹理输出无 HDR 显示链，禁用 tone-mapping 避免流 metadata 到达后变色
+    const options = <String, String>{
+      'target-colorspace-hint': 'no',
+      'tone-mapping': 'no',
+    };
+    for (final entry in options.entries) {
+      _setMpvPropertyOption(entry.key, entry.value);
     }
   }
 
@@ -2626,6 +2643,35 @@ class MediaKitPlayerAdapter implements AbstractPlayer, TickerProvider {
     } catch (e) {
       debugPrint(
           '[CHAPTER-DIAG] setChapter($index) 失败（mpv chapter seek 降级，仅精确 seek 生效）: $e');
+    }
+  }
+
+  @override
+  bool get supportsStreamRecording => true;
+
+  @override
+  Future<bool> startStreamRecording(String path) async {
+    if (_streamRecordingPath != null) return false;
+    try {
+      final abs = File(path).absolute.path;
+      setProperty('stream-record', abs);
+      _streamRecordingPath = abs;
+      return true;
+    } catch (e) {
+      debugPrint('MediaKit: 开始 stream-record 失败: $e');
+      return false;
+    }
+  }
+
+  @override
+  Future<void> stopStreamRecording() async {
+    if (_streamRecordingPath == null) return;
+    try {
+      setProperty('stream-record', '');
+    } catch (e) {
+      debugPrint('MediaKit: 停止 stream-record 失败: $e');
+    } finally {
+      _streamRecordingPath = null;
     }
   }
 

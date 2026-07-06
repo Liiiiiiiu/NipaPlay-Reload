@@ -4,6 +4,7 @@ import 'dart:io' if (dart.library.io) 'dart:io';
 import 'package:path/path.dart' as p;
 import 'package:nipaplay/models/watch_history_model.dart';
 import 'package:nipaplay/services/concurrent_video_processor.dart';
+import 'package:nipaplay/services/bangumi_service.dart';
 import 'package:nipaplay/services/rust_file_scan_service.dart';
 import 'package:nipaplay/services/android_saf_service.dart';
 import 'package:nipaplay/utils/ios_container_path_fixer.dart';
@@ -947,8 +948,7 @@ class ScanService with ChangeNotifier {
             List<WatchHistoryItem> remainingItemsForAnime =
                 await WatchHistoryManager.getAllItemsForAnime(animeId);
             if (remainingItemsForAnime.isEmpty) {
-              //debugPrint("ScanService: Anime ID: $animeId is now orphaned (no remaining episodes) after removing $folderPath.");
-              // TODO: Optionally, add logic here to notify other parts of the app or clean up anime-level data if needed
+              await BangumiService.instance.evictAnimeDetailCache(animeId);
             }
           }
         } else {

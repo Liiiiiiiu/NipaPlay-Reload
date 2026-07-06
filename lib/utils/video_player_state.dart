@@ -51,6 +51,10 @@ import 'package:image/image.dart' as img;
 import 'package:nipaplay/themes/nipaplay/widgets/blur_snackbar.dart';
 import 'package:nipaplay/themes/nipaplay/widgets/blur_dialog.dart';
 import 'package:nipaplay/plugins/plugin_service.dart';
+import 'package:nipaplay/playback/playback_coordinator.dart';
+import 'package:nipaplay/playback/danmaku_export_codec.dart';
+import 'package:nipaplay/playback/danmaku_session_host.dart';
+import 'package:nipaplay/playback/danmaku_session_impl.dart';
 
 import 'package:path_provider/path_provider.dart' as path_provider;
 import 'package:nipaplay/utils/ios_container_path_fixer.dart';
@@ -101,7 +105,9 @@ part 'video_player_state/video_player_state_initialization.dart';
 part 'video_player_state/video_player_state_player_setup.dart';
 part 'video_player_state/video_player_state_playback_controls.dart';
 part 'video_player_state/video_player_state_capture.dart';
+part 'video_player_state/video_player_state_recording.dart';
 part 'video_player_state/video_player_state_preferences.dart';
+part 'video_player_state/video_player_state_danmaku_host.dart';
 part 'video_player_state/video_player_state_danmaku.dart';
 part 'video_player_state/video_player_state_subtitles.dart';
 part 'video_player_state/video_player_state_timeline_preview.dart';
@@ -236,7 +242,9 @@ class _VideoDimensionSnapshot {
       displayHeight! > 0;
 }
 
-class VideoPlayerState extends ChangeNotifier implements WindowListener {
+class VideoPlayerState extends ChangeNotifier
+    implements WindowListener, DanmakuSessionHost {
+  late final DanmakuSessionImpl danmakuCore = DanmakuSessionImpl(this);
   late Player player; // 改为 late 修饰，使用 Player.create() 方法创建
   BuildContext? _context;
   bool _isDisposed = false;
@@ -313,6 +321,7 @@ class VideoPlayerState extends ChangeNotifier implements WindowListener {
   // 使用 Ticker elapsed 插值实现微秒精度，消除 player.position 整数ms导致的频闪
   // Ticker.elapsed 与 vsync 精确同步，比 DateTime.now()（~1ms精度）更适合弹幕渲染
   final ValueNotifier<double> _playbackTimeMs = ValueNotifier<double>(0);
+  final ValueNotifier<double> _playbackProgress = ValueNotifier<double>(0);
   double _smoothAnchorMs = 0.0; // 上次锚定的播放位置（ms）
   int _smoothAnchorElapsedUs = 0; // 锚定时的 Ticker elapsed（微秒）
   int _lastRawPlayerMs = -1; // 上次 player.position 原始值，用于检测变化
@@ -339,6 +348,9 @@ class VideoPlayerState extends ChangeNotifier implements WindowListener {
     debugLabel: 'player_screenshot_boundary',
   );
   bool _isCapturingScreenshot = false;
+  bool _isStreamRecording = false;
+  String? _streamRecordingOutputPath;
+  bool _recordStreamWhenPlaying = false;
 
   // 添加重置标志，防止在重置过程中更新历史记录
   bool _isResetting = false;
@@ -356,12 +368,25 @@ class VideoPlayerState extends ChangeNotifier implements WindowListener {
   PlaybackEndAction _playbackEndAction = PlaybackEndAction.autoNext;
   int _autoNextCountdownSeconds =
       AutoNextEpisodeService.defaultCountdownSeconds;
-  List<Map<String, dynamic>> _danmakuList = [];
-  int _danmakuListVersion = 0;
+  // 弹幕列表/轨道 — 物理状态在 [DanmakuSessionImpl]，此处为 part 兼容 accessor
+  List<Map<String, dynamic>> get _danmakuList => danmakuCore.list;
+  set _danmakuList(List<Map<String, dynamic>> value) =>
+      danmakuCore.list = value;
 
-  // 多轨道弹幕系统
-  final Map<String, Map<String, dynamic>> _danmakuTracks = {};
-  final Map<String, bool> _danmakuTrackEnabled = {};
+  int get _danmakuListVersion => danmakuCore.listVersion;
+  set _danmakuListVersion(int value) => danmakuCore.listVersion = value;
+
+  Map<String, Map<String, dynamic>> get _danmakuTracks => danmakuCore.tracks;
+
+  Map<String, bool> get _danmakuTrackEnabled => danmakuCore.trackEnabled;
+
+  List<String> get _danmakuBlockWords => danmakuCore.blockWords;
+  set _danmakuBlockWords(List<String> value) =>
+      danmakuCore.blockWords = value;
+
+  int get _totalDanmakuCount => danmakuCore.totalCount;
+  set _totalDanmakuCount(int value) => danmakuCore.totalCount = value;
+
   final double _controlBarHeight = 20.0; // 固定高度
   final String _minimalProgressBarEnabledKey = 'minimal_progress_bar_enabled';
   bool _minimalProgressBarEnabled = false; // 默认关闭
@@ -458,11 +483,9 @@ class VideoPlayerState extends ChangeNotifier implements WindowListener {
 
   // 弹幕屏蔽词
   final String _danmakuBlockWordsKey = 'danmaku_block_words';
-  List<String> _danmakuBlockWords = []; // 弹幕屏蔽词列表
   List<String> _pluginDanmakuBlockWords = [];
   VoidCallback? _pluginServiceListener;
   PluginService? _pluginService;
-  int _totalDanmakuCount = 0; // 添加一个字段来存储总弹幕数
 
   // 防剧透模式
   final String _spoilerPreventionEnabledKey = 'spoiler_prevention_enabled';
@@ -726,6 +749,7 @@ class VideoPlayerState extends ChangeNotifier implements WindowListener {
 
   // 加载状态相关
   bool _isInFinalLoadingPhase = false; // 是否处于最终加载阶段，用于优化动画性能
+  bool _videoSurfaceReady = false; // 纹理就绪后保持视频层，避免 loading/recognizing 时闪回占位页
 
   // 解码器管理器
   late DecoderManager _decoderManager;
@@ -933,17 +957,21 @@ class VideoPlayerState extends ChangeNotifier implements WindowListener {
   bool get hasVideo =>
       _status == PlayerStatus.ready ||
       _status == PlayerStatus.playing ||
-      _status == PlayerStatus.paused;
+      _status == PlayerStatus.paused ||
+      (_videoSurfaceReady &&
+          (_status == PlayerStatus.loading ||
+              _status == PlayerStatus.recognizing));
+  bool get videoSurfaceReady => _videoSurfaceReady;
   bool get isPaused => _status == PlayerStatus.paused;
   FocusNode get focusNode => _focusNode;
   PlaybackEndAction get playbackEndAction => _playbackEndAction;
   int get autoNextCountdownSeconds => _autoNextCountdownSeconds;
   String? get screenshotSaveDirectory => _screenshotSaveDirectory;
   ScreenshotSaveTarget get screenshotSaveTarget => _screenshotSaveTarget;
-  List<Map<String, dynamic>> get danmakuList => _danmakuList;
-  int get danmakuListVersion => _danmakuListVersion;
-  Map<String, Map<String, dynamic>> get danmakuTracks => _danmakuTracks;
-  Map<String, bool> get danmakuTrackEnabled => _danmakuTrackEnabled;
+  List<Map<String, dynamic>> get danmakuList => danmakuCore.list;
+  int get danmakuListVersion => danmakuCore.listVersion;
+  Map<String, Map<String, dynamic>> get danmakuTracks => danmakuCore.tracks;
+  Map<String, bool> get danmakuTrackEnabled => danmakuCore.trackEnabled;
   double get controlBarHeight => _controlBarHeight;
   bool get minimalProgressBarEnabled => _minimalProgressBarEnabled;
   Color get minimalProgressBarColor => Color(_minimalProgressBarColor);
@@ -1351,6 +1379,12 @@ class VideoPlayerState extends ChangeNotifier implements WindowListener {
   // 字幕管理器相关的getter
   SubtitleManager get subtitleManager => _subtitleManager;
 
+  PlaybackCoordinator? _playbackCoordinator;
+
+  /// 播放域编排 Seam（见 ADR-001）
+  PlaybackCoordinator get playback =>
+      _playbackCoordinator ??= PlaybackCoordinator(this);
+
   // 外部音频管理器getter
   AudioTrackManager get audioTrackManager => _audioTrackManager;
   String? get currentExternalSubtitlePath =>
@@ -1412,8 +1446,8 @@ class VideoPlayerState extends ChangeNotifier implements WindowListener {
   bool get blockTopDanmaku => _blockTopDanmaku;
   bool get blockBottomDanmaku => _blockBottomDanmaku;
   bool get blockScrollDanmaku => _blockScrollDanmaku;
-  List<String> get danmakuBlockWords => _danmakuBlockWords;
-  int get totalDanmakuCount => _totalDanmakuCount;
+  List<String> get danmakuBlockWords => danmakuCore.blockWords;
+  int get totalDanmakuCount => danmakuCore.totalCount;
 
   // 获取是否处于最终加载阶段
   bool get isInFinalLoadingPhase => _isInFinalLoadingPhase;
@@ -1438,6 +1472,7 @@ class VideoPlayerState extends ChangeNotifier implements WindowListener {
   bool get isRightEdgeHovered => _isRightEdgeHovered;
   // 对外暴露的高频播放时间
   ValueListenable<double> get playbackTimeMs => _playbackTimeMs;
+  ValueListenable<double> get playbackProgress => _playbackProgress;
 
   @override
   void dispose() {
@@ -1640,23 +1675,11 @@ class VideoPlayerState extends ChangeNotifier implements WindowListener {
   List<Map<String, dynamic>> getActiveDanmakuList(
     double currentTime, {
     double window = 15.0,
-  }) {
-    // 先过滤掉被屏蔽的弹幕
-    final filteredDanmakuList = getFilteredDanmakuList();
+  }) =>
+      danmakuCore.activeWindow(currentTime, windowSeconds: window);
 
-    // 然后在过滤后的列表中查找时间窗口内的弹幕
-    return filteredDanmakuList.where((d) {
-      final t = d['time'] as double? ?? 0.0;
-      return t >= currentTime - window && t <= currentTime + window;
-    }).toList();
-  }
-
-  // 获取过滤后的弹幕列表
-  List<Map<String, dynamic>> getFilteredDanmakuList() {
-    return _danmakuList
-        .where((danmaku) => !shouldBlockDanmaku(danmaku))
-        .toList();
-  }
+  List<Map<String, dynamic>> getFilteredDanmakuList() =>
+      danmakuCore.getFilteredList();
 
   // 添加setter用于设置外部字幕自动加载回调
   set onExternalSubtitleAutoLoaded(Function(String, String)? callback) {
@@ -1710,4 +1733,35 @@ class VideoPlayerState extends ChangeNotifier implements WindowListener {
 
     return false;
   }
+
+  // --- DanmakuSessionHost ---
+
+  @override
+  bool shouldBlockDanmaku(Map<String, dynamic> danmaku) =>
+      _shouldBlockDanmakuBody(danmaku);
+
+  @override
+  Map<String, dynamic> prepareDanmakuForDisplay(
+    Map<String, dynamic> item,
+  ) =>
+      prepareDanmakuForDisplayHost(item);
+
+  @override
+  void requestSpoilerAnalysis(List<Map<String, dynamic>> mergedList) {
+    requestSpoilerAnalysisHost(mergedList);
+  }
+
+  @override
+  void publishMergedDanmaku({
+    required List<Map<String, dynamic>> filteredList,
+    required int mergedTotal,
+  }) {
+    publishMergedDanmakuHost(
+      filteredList: filteredList,
+      mergedTotal: mergedTotal,
+    );
+  }
+
+  @override
+  void notifyDanmakuListeners() => _notifyListeners();
 }

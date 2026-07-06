@@ -76,10 +76,17 @@ class GPUDanmakuOverlay extends StatefulWidget {
 
 class _GPUDanmakuOverlayState extends State<GPUDanmakuOverlay> {
   GPUDanmakuRenderer? _renderer;
+  bool? _lastShowCollisionBoxes;
+  bool? _lastShowTrackNumbers;
 
   @override
   void initState() {
     super.initState();
+    FontAtlasManager.setDevicePixelRatio(
+      MediaQueryData.fromView(
+        WidgetsBinding.instance.platformDispatcher.views.first,
+      ).devicePixelRatio,
+    );
     _initializeRenderer();
   }
 
@@ -126,9 +133,16 @@ class _GPUDanmakuOverlayState extends State<GPUDanmakuOverlay> {
   /// 检查开发者设置变化
   void _checkDebugOptionsChange() {
     final devOptions = context.read<DeveloperOptionsProvider>();
+    final boxes = devOptions.showGPUDanmakuCollisionBoxes;
+    final tracks = devOptions.showGPUDanmakuTrackNumbers;
+    if (_lastShowCollisionBoxes == boxes && _lastShowTrackNumbers == tracks) {
+      return;
+    }
+    _lastShowCollisionBoxes = boxes;
+    _lastShowTrackNumbers = tracks;
     _renderer?.updateDebugOptions(
-      showCollisionBoxes: devOptions.showGPUDanmakuCollisionBoxes,
-      showTrackNumbers: devOptions.showGPUDanmakuTrackNumbers,
+      showCollisionBoxes: boxes,
+      showTrackNumbers: tracks,
     );
   }
 

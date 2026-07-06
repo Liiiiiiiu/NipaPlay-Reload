@@ -9,14 +9,20 @@ class SpeedBoostIndicator extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Consumer<VideoPlayerState>(
-      builder: (context, videoState, child) {
+    return Selector<VideoPlayerState, (bool, bool, double, double)>(
+      selector: (_, state) => (
+        state.hasVideo,
+        state.isSpeedBoostActive,
+        state.speedBoostRate,
+        state.aspectRatio,
+      ),
+      builder: (context, data, _) {
+        final (hasVideo, shouldShow, speedBoostRate, aspectRatio) = data;
         return LayoutBuilder(
           builder: (context, constraints) {
-            if (!videoState.hasVideo) {
+            if (!hasVideo) {
               return const SizedBox.shrink();
             }
-            final bool shouldShow = videoState.isSpeedBoostActive;
 
             final mediaQuery = MediaQuery.of(context);
             final double availableWidth = constraints.maxWidth.isFinite
@@ -30,16 +36,14 @@ class SpeedBoostIndicator extends StatelessWidget {
               return const SizedBox.shrink();
             }
 
-            final double aspectRatio =
-                (videoState.aspectRatio.isNaN || videoState.aspectRatio <= 0)
-                    ? (16 / 9)
-                    : videoState.aspectRatio;
+            final double safeAspectRatio =
+                (aspectRatio.isNaN || aspectRatio <= 0) ? (16 / 9) : aspectRatio;
 
             double videoWidth = availableWidth;
-            double videoHeight = videoWidth / aspectRatio;
+            double videoHeight = videoWidth / safeAspectRatio;
             if (videoHeight > availableHeight) {
               videoHeight = availableHeight;
-              videoWidth = videoHeight * aspectRatio;
+              videoWidth = videoHeight * safeAspectRatio;
             }
 
             final double verticalLetterBox =
@@ -79,7 +83,7 @@ class SpeedBoostIndicator extends StatelessWidget {
                               ),
                               const SizedBox(width: 8),
                               Text(
-                                "${videoState.speedBoostRate}x 倍速",
+                                "${speedBoostRate}x 倍速",
                                 locale: const Locale("zh-Hans", "zh"),
                                 style: TextStyle(
                                   color: colors.foreground,

@@ -19,6 +19,8 @@ import './player_factory.dart'; // Import PlayerFactory directly
 import './mdk_player_adapter.dart'; // 导入具体适配器类
 import './video_player_adapter.dart'; // 导入具体适配器类
 import './media_kit_player_adapter.dart'; // 导入MediaKit适配器类
+export './player_capabilities.dart';
+import './player_capabilities.dart';
 import './erika_player_adapter.dart';
 
 /// MDK-compatible PlaybackState.
@@ -193,24 +195,29 @@ class Player {
 
   void stepBackward() => _delegate.stepBackward();
 
+  bool get supportsStreamRecording => _delegate.supportsStreamRecording;
+
+  Future<bool> startStreamRecording(String path) =>
+      _delegate.startStreamRecording(path);
+
+  Future<void> stopStreamRecording() => _delegate.stopStreamRecording();
+
   bool get prefersPlatformVideoSurface {
+    final cap = playerCapability<PlatformVideoSurfaceCapability>(_delegate);
+    if (cap != null) return cap.prefersPlatformVideoSurface;
     try {
-      final dyn = _delegate as dynamic;
-      final value = dyn.prefersPlatformVideoSurface;
-      if (value is bool) {
-        return value;
-      }
+      final value = (_delegate as dynamic).prefersPlatformVideoSurface;
+      if (value is bool) return value;
     } catch (_) {}
     return false;
   }
 
   bool get usesWindowOverlayVideoSurface {
+    final cap = playerCapability<PlatformVideoSurfaceCapability>(_delegate);
+    if (cap != null) return cap.usesWindowOverlayVideoSurface;
     try {
-      final dyn = _delegate as dynamic;
-      final value = dyn.usesWindowOverlayVideoSurface;
-      if (value is bool) {
-        return value;
-      }
+      final value = (_delegate as dynamic).usesWindowOverlayVideoSurface;
+      if (value is bool) return value;
     } catch (_) {}
     return false;
   }
@@ -220,42 +227,45 @@ class Player {
     int? windowHandle,
     int? platformViewId,
   }) async {
-    try {
-      final dyn = _delegate as dynamic;
-      final future = dyn.attachPlatformVideoSurface(
+    final cap = playerCapability<PlatformVideoSurfaceCapability>(_delegate);
+    if (cap != null) {
+      await cap.attachPlatformVideoSurface(
         viewHandle: viewHandle,
         windowHandle: windowHandle,
         platformViewId: platformViewId,
       );
-      if (future is Future) {
-        await future;
-      }
+      return;
+    }
+    try {
+      final future = (_delegate as dynamic).attachPlatformVideoSurface(
+        viewHandle: viewHandle,
+        windowHandle: windowHandle,
+        platformViewId: platformViewId,
+      );
+      if (future is Future) await future;
     } on NoSuchMethodError {
       throw UnsupportedError(
         'Delegate does not support attachPlatformVideoSurface.',
       );
-    } catch (error) {
-      debugPrint('[Player] attachPlatformVideoSurface failed: $error');
-      rethrow;
     }
   }
 
   Future<void> detachPlatformVideoSurface({int? platformViewId}) async {
+    final cap = playerCapability<PlatformVideoSurfaceCapability>(_delegate);
+    if (cap != null) {
+      await cap.detachPlatformVideoSurface(platformViewId: platformViewId);
+      return;
+    }
     try {
-      final dyn = _delegate as dynamic;
-      final future = dyn.detachPlatformVideoSurface(
+      final future =
+          (_delegate as dynamic).detachPlatformVideoSurface(
         platformViewId: platformViewId,
       );
-      if (future is Future) {
-        await future;
-      }
+      if (future is Future) await future;
     } on NoSuchMethodError {
       throw UnsupportedError(
         'Delegate does not support detachPlatformVideoSurface.',
       );
-    } catch (error) {
-      debugPrint('[Player] detachPlatformVideoSurface failed: $error');
-      rethrow;
     }
   }
 
@@ -264,23 +274,25 @@ class Player {
     ValueChanged<int?>? onPlatformViewIdChanged,
     ValueChanged<Rect?>? onFrameRectChanged,
   }) {
-    try {
-      final dyn = _delegate as dynamic;
-      final surface = dyn.buildPlatformVideoSurface(
+    final cap = playerCapability<PlatformVideoSurfaceCapability>(_delegate);
+    if (cap != null) {
+      return cap.buildPlatformVideoSurface(
         debugLabel: debugLabel,
         onPlatformViewIdChanged: onPlatformViewIdChanged,
         onFrameRectChanged: onFrameRectChanged,
       );
-      if (surface is Widget) {
-        return surface;
-      }
-      return null;
+    }
+    try {
+      final surface = (_delegate as dynamic).buildPlatformVideoSurface(
+        debugLabel: debugLabel,
+        onPlatformViewIdChanged: onPlatformViewIdChanged,
+        onFrameRectChanged: onFrameRectChanged,
+      );
+      if (surface is Widget) return surface;
     } on NoSuchMethodError {
       return null;
-    } catch (error) {
-      debugPrint('[Player] buildPlatformVideoSurface failed: $error');
-      rethrow;
     }
+    return null;
   }
 
   // 获取当前使用的播放器内核类型的名称

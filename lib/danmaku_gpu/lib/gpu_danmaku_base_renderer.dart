@@ -77,8 +77,8 @@ abstract class GPUDanmakuBaseRenderer extends CustomPainter {
       text: positionedItem.content.text, // Corrected from .content to .text
       color: positionedItem.content.color,
       type: positionedItem.content.type,
-      timeOffset: (positionedItem.time * 1000).toInt(), // convert to ms
-      createdAt: DateTime.now().millisecondsSinceEpoch,
+      timeOffset: (positionedItem.time * 1000).toInt(),
+      createdAt: 0,
       currentX: positionedItem.x,
       currentY: positionedItem.y,
       scrollOriginalX: positionedItem.offstageX,
@@ -108,9 +108,7 @@ abstract class GPUDanmakuBaseRenderer extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) {
-    return true; // Always repaint for animations
-  }
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 
   /// 更新显示选项
   void updateOptions({GPUDanmakuConfig? newConfig, double? newOpacity}) {

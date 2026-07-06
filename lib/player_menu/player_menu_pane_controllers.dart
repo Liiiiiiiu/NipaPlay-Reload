@@ -1,6 +1,11 @@
 import 'package:flutter/foundation.dart';
 
+import 'package:nipaplay/media_server/media_server_facade.dart';
+import 'package:nipaplay/models/jellyfin_transcode_settings.dart';
+import 'package:nipaplay/playback/danmaku_session.dart';
 import 'package:nipaplay/player_menu/player_menu_models.dart';
+import 'package:nipaplay/providers/emby_transcode_provider.dart';
+import 'package:nipaplay/providers/jellyfin_transcode_provider.dart';
 import 'package:nipaplay/utils/video_player_state.dart';
 
 /// 基类：封装子菜单所依赖的逻辑控制器
@@ -215,6 +220,266 @@ class SubtitleSettingsPaneController extends PlayerMenuPaneController {
   PlayerMenuPaneId get paneId => PlayerMenuPaneId.subtitleSettings;
 }
 
+/// 弹幕设置 Pane 控制器
+class DanmakuSettingsPaneController extends PlayerMenuPaneController {
+  DanmakuSettingsPaneController({required super.videoState});
+
+  DanmakuSession get _danmaku => videoState.playback.danmaku;
+
+  bool get visible => _danmaku.visible;
+
+  double get opacity => _danmaku.opacity;
+
+  double get fontSize => _danmaku.fontSize;
+
+  double get speedMultiplier => _danmaku.speedMultiplier;
+
+  double get displayArea => _danmaku.displayArea;
+
+  bool get mergeDanmaku => _danmaku.mergeDanmaku;
+
+  bool get stacking => _danmaku.stacking;
+
+  List<String> get blockWords => _danmaku.blockWords;
+
+  String? get animeTitle => _danmaku.animeTitle;
+
+  String? get currentVideoPath => _danmaku.currentVideoPath;
+
+  bool get isDisposed => _danmaku.isDisposed;
+
+  void setVisible(bool value) => _danmaku.setVisible(value);
+
+  void toggleVisible() => videoState.toggleDanmakuVisible();
+
+  double get configuredFontSize => videoState.danmakuFontSize;
+
+  Future<void> setOpacity(double value) => _danmaku.setOpacity(value);
+
+  Future<void> setFontSize(double value) => _danmaku.setFontSize(value);
+
+  Future<void> setSpeedMultiplier(double value) =>
+      _danmaku.setSpeedMultiplier(value);
+
+  Future<void> setDisplayArea(double value) => _danmaku.setDisplayArea(value);
+
+  Future<void> setMergeDanmaku(bool value) => _danmaku.setMergeDanmaku(value);
+
+  Future<void> setStacking(bool value) => _danmaku.setStacking(value);
+
+  Future<void> addBlockWord(String word) => _danmaku.addBlockWord(word);
+
+  Future<void> removeBlockWord(String word) => _danmaku.removeBlockWord(word);
+
+  Future<void> loadDanmaku(String episodeId, String animeId) =>
+      _danmaku.loadDanmaku(episodeId, animeId);
+
+  void setAnimeTitle(String? title) => _danmaku.setAnimeTitle(title);
+
+  void setEpisodeTitle(String? title) => _danmaku.setEpisodeTitle(title);
+
+  List<Map<String, dynamic>> collectForExport() => _danmaku.collectForExport();
+
+  String buildXmlExport(List<Map<String, dynamic>> items) =>
+      _danmaku.buildXmlExport(items);
+
+  String buildJsonExport(List<Map<String, dynamic>> items) =>
+      _danmaku.buildJsonExport(items);
+
+  @override
+  PlayerMenuPaneId get paneId => PlayerMenuPaneId.danmakuSettings;
+}
+
+/// 弹幕偏移 Pane 控制器
+class DanmakuOffsetPaneController extends PlayerMenuPaneController {
+  DanmakuOffsetPaneController({required super.videoState});
+
+  DanmakuSession get _danmaku => videoState.playback.danmaku;
+
+  double get manualOffset => _danmaku.manualOffset;
+
+  double get autoOffset => videoState.autoDanmakuOffset;
+
+  void setManualOffset(double value) => _danmaku.setManualOffset(value);
+
+  @override
+  PlayerMenuPaneId get paneId => PlayerMenuPaneId.danmakuOffset;
+}
+
+/// 音频轨道 Pane 控制器
+class AudioTracksPaneController extends PlayerMenuPaneController {
+  AudioTracksPaneController({required super.videoState});
+
+  List<dynamic> get tracks => videoState.player.mediaInfo.audio ?? const [];
+
+  int get activeTrackIndex => videoState.player.activeAudioTracks.isEmpty
+      ? -1
+      : videoState.player.activeAudioTracks.first;
+
+  set activeTrackIndex(int index) {
+    videoState.player.activeAudioTracks =
+        index < 0 ? [] : [index];
+  }
+
+  @override
+  PlayerMenuPaneId get paneId => PlayerMenuPaneId.audioTracks;
+}
+
+/// 串流清晰度 Pane 控制器
+class JellyfinQualityPaneController extends PlayerMenuPaneController {
+  JellyfinQualityPaneController({required super.videoState});
+
+  MediaServerKind? get serverKind =>
+      MediaServerFacade.kindForPath(videoState.currentVideoPath);
+
+  String? get itemId =>
+      MediaServerFacade.itemIdForPath(videoState.currentVideoPath);
+
+  Future<JellyfinVideoQuality> currentQuality() async {
+    final kind = serverKind;
+    if (kind == MediaServerKind.jellyfin) {
+      final provider = JellyfinTranscodeProvider();
+      await provider.initialize();
+      return provider.currentVideoQuality;
+    }
+    if (kind == MediaServerKind.emby) {
+      final provider = EmbyTranscodeProvider();
+      await provider.initialize();
+      return provider.currentVideoQuality;
+    }
+    return JellyfinVideoQuality.bandwidth5m;
+  }
+
+  Future<bool> transcodeEnabled() async {
+    final kind = serverKind;
+    if (kind == MediaServerKind.jellyfin) {
+      final provider = JellyfinTranscodeProvider();
+      await provider.initialize();
+      return provider.transcodeEnabled;
+    }
+    if (kind == MediaServerKind.emby) {
+      final provider = EmbyTranscodeProvider();
+      await provider.initialize();
+      return provider.transcodeEnabled;
+    }
+    return true;
+  }
+
+  @override
+  PlayerMenuPaneId get paneId => PlayerMenuPaneId.jellyfinQuality;
+}
+
+/// 弹幕轨道 Pane 控制器
+class DanmakuTracksPaneController extends PlayerMenuPaneController {
+  DanmakuTracksPaneController({required super.videoState});
+
+  DanmakuSession get _danmaku => videoState.playback.danmaku;
+
+  Map<String, Map<String, dynamic>> get tracks => _danmaku.tracks;
+
+  int get totalCount => _danmaku.totalCount;
+
+  int get filteredCount => _danmaku.list.length;
+
+  String? get animeTitle => _danmaku.animeTitle;
+
+  String? get episodeTitle => _danmaku.episodeTitle;
+
+  String? get currentVideoPath => _danmaku.currentVideoPath;
+
+  bool get isDisposed => _danmaku.isDisposed;
+
+  bool isTrackEnabled(String trackId) => _danmaku.isTrackEnabled(trackId);
+
+  void toggleTrack(String trackId, bool enabled) =>
+      _danmaku.toggleTrack(trackId, enabled);
+
+  Future<void> loadFromLocal(
+    Map<String, dynamic> jsonData, {
+    String? trackName,
+  }) =>
+      videoState.loadDanmakuFromLocal(jsonData, trackName: trackName);
+
+  void removeTrack(String trackId) => videoState.removeDanmakuTrack(trackId);
+
+  @override
+  PlayerMenuPaneId get paneId => PlayerMenuPaneId.danmakuTracks;
+}
+
+/// 弹幕列表 Pane 控制器
+class DanmakuListPaneController extends PlayerMenuPaneController {
+  DanmakuListPaneController({required super.videoState});
+
+  DanmakuSession get _danmaku => videoState.playback.danmaku;
+
+  int get totalCount => _danmaku.totalCount;
+
+  int get filteredCount => _danmaku.list.length;
+
+  int get positionMs => _danmaku.positionMs;
+
+  List<Map<String, dynamic>> filteredList() => _danmaku.filteredList;
+
+  bool shouldBlock(Map<String, dynamic> danmaku) => _danmaku.shouldBlock(danmaku);
+
+  void seekTo(Duration position) => _danmaku.seekTo(position);
+
+  List<Map<String, dynamic>> windowList({double windowSeconds = 30}) =>
+      _danmaku.activeWindow(windowSeconds: windowSeconds);
+
+  @override
+  PlayerMenuPaneId get paneId => PlayerMenuPaneId.danmakuList;
+}
+
+/// 字幕轨道 Pane 控制器
+class SubtitleTracksPaneController extends PlayerMenuPaneController {
+  SubtitleTracksPaneController({required super.videoState});
+
+  List<dynamic> get tracks => videoState.player.mediaInfo.subtitle ?? const [];
+
+  int get activeTrackIndex => videoState.player.activeSubtitleTracks.isEmpty
+      ? -1
+      : videoState.player.activeSubtitleTracks.first;
+
+  @override
+  PlayerMenuPaneId get paneId => PlayerMenuPaneId.subtitleTracks;
+}
+
+/// 字幕列表 Pane 控制器
+class SubtitleListPaneController extends PlayerMenuPaneController {
+  SubtitleListPaneController({required super.videoState});
+
+  String get currentLine => videoState.getCurrentSubtitleText();
+
+  int get currentPositionMs => videoState.position.inMilliseconds;
+
+  @override
+  PlayerMenuPaneId get paneId => PlayerMenuPaneId.subtitleList;
+}
+
+/// 播放信息 Pane 控制器
+class PlaybackInfoPaneController extends PlayerMenuPaneController {
+  PlaybackInfoPaneController({required super.videoState});
+
+  Map<String, dynamic> get detailedInfo =>
+      videoState.player.getDetailedMediaInfo();
+
+  @override
+  PlayerMenuPaneId get paneId => PlayerMenuPaneId.playbackInfo;
+}
+
+/// 播放列表 Pane 控制器
+class PlaylistPaneController extends PlayerMenuPaneController {
+  PlaylistPaneController({required super.videoState});
+
+  String? get currentVideoPath => videoState.currentVideoPath;
+
+  String? get animeTitle => videoState.animeTitle;
+
+  @override
+  PlayerMenuPaneId get paneId => PlayerMenuPaneId.playlist;
+}
+
 typedef PlayerMenuPaneControllerBuilder = PlayerMenuPaneController Function(
     VideoPlayerState videoState);
 
@@ -230,6 +495,26 @@ class PlayerMenuPaneControllerFactory {
         SeekStepPaneController(videoState: videoState),
     PlayerMenuPaneId.subtitleSettings: (videoState) =>
         SubtitleSettingsPaneController(videoState: videoState),
+    PlayerMenuPaneId.danmakuSettings: (videoState) =>
+        DanmakuSettingsPaneController(videoState: videoState),
+    PlayerMenuPaneId.danmakuOffset: (videoState) =>
+        DanmakuOffsetPaneController(videoState: videoState),
+    PlayerMenuPaneId.audioTracks: (videoState) =>
+        AudioTracksPaneController(videoState: videoState),
+    PlayerMenuPaneId.jellyfinQuality: (videoState) =>
+        JellyfinQualityPaneController(videoState: videoState),
+    PlayerMenuPaneId.danmakuTracks: (videoState) =>
+        DanmakuTracksPaneController(videoState: videoState),
+    PlayerMenuPaneId.danmakuList: (videoState) =>
+        DanmakuListPaneController(videoState: videoState),
+    PlayerMenuPaneId.subtitleTracks: (videoState) =>
+        SubtitleTracksPaneController(videoState: videoState),
+    PlayerMenuPaneId.subtitleList: (videoState) =>
+        SubtitleListPaneController(videoState: videoState),
+    PlayerMenuPaneId.playbackInfo: (videoState) =>
+        PlaybackInfoPaneController(videoState: videoState),
+    PlayerMenuPaneId.playlist: (videoState) =>
+        PlaylistPaneController(videoState: videoState),
   };
 
   static bool supports(PlayerMenuPaneId paneId) =>

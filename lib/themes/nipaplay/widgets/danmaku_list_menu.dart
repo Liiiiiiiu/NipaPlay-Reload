@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:provider/provider.dart';
+import 'package:nipaplay/player_menu/player_menu_pane_controllers.dart';
 import 'package:nipaplay/utils/video_player_state.dart';
 import 'base_settings_menu.dart'; // Import the base menu
 import 'player_menu_theme.dart';
@@ -25,13 +25,13 @@ class DanmakuListMenu extends StatefulWidget {
 }
 
 class _DanmakuListMenuState extends State<DanmakuListMenu> {
+  late final DanmakuListPaneController _controller;
   // 滚动控制器
   final ScrollController _scrollController = ScrollController();
 
   // 弹幕数据
   List<Map<String, dynamic>> _allSortedDanmakus = [];
   List<Map<String, dynamic>> _visibleDanmakus = [];
-  List<Map<String, dynamic>> _danmakuList = [];
 
   // 状态变量
   bool _isLoading = true;
@@ -54,9 +54,8 @@ class _DanmakuListMenuState extends State<DanmakuListMenu> {
   @override
   void initState() {
     super.initState();
-
-    // 获取弹幕列表
-    _danmakuList = widget.videoState.danmakuList;
+    _controller =
+        DanmakuListPaneController(videoState: widget.videoState);
 
     // 延迟一点加载，确保VideoPlayerState已完全初始化
     Future.delayed(const Duration(milliseconds: 500), () {
@@ -73,6 +72,7 @@ class _DanmakuListMenuState extends State<DanmakuListMenu> {
 
   @override
   void dispose() {
+    _controller.dispose();
     _refreshTimer?.cancel();
     _scrollController.dispose();
     super.dispose();
@@ -120,18 +120,14 @@ class _DanmakuListMenuState extends State<DanmakuListMenu> {
     });
 
     try {
-      final videoState = Provider.of<VideoPlayerState>(context, listen: false);
-      _currentTimeMs = videoState.position.inMilliseconds;
+      _currentTimeMs = _controller.positionMs;
 
       // 获取弹幕数据 - 根据_showFilteredDanmaku选择显示全部弹幕还是过滤后的弹幕
       List<Map<String, dynamic>> danmakus;
       if (_showFilteredDanmaku) {
-        // 显示全部弹幕（包括被过滤的）
-        danmakus = List<Map<String, dynamic>>.from(videoState.danmakuList);
+        danmakus = List<Map<String, dynamic>>.from(_controller.videoState.danmakuList);
       } else {
-        // 只显示未被过滤的弹幕
-        danmakus = List<Map<String, dynamic>>.from(
-            videoState.getFilteredDanmakuList());
+        danmakus = List<Map<String, dynamic>>.from(_controller.filteredList());
       }
 
       if (danmakus.isEmpty) {
@@ -285,8 +281,7 @@ class _DanmakuListMenuState extends State<DanmakuListMenu> {
   void _updateCurrentDanmaku() {
     if (!mounted || _isAutoScrolling) return;
 
-    final videoState = Provider.of<VideoPlayerState>(context, listen: false);
-    final currentPositionMs = videoState.position.inMilliseconds;
+    final currentPositionMs = _controller.positionMs;
     _currentTimeMs = currentPositionMs;
 
     // 如果没有弹幕数据，直接返回
@@ -340,8 +335,9 @@ class _DanmakuListMenuState extends State<DanmakuListMenu> {
 
   // 跳转到指定时间位置
   void _seekToTime(double timeInSeconds) {
-    final videoState = Provider.of<VideoPlayerState>(context, listen: false);
-    videoState.seekTo(Duration(milliseconds: (timeInSeconds * 1000).toInt()));
+    _controller.seekTo(
+      Duration(milliseconds: (timeInSeconds * 1000).toInt()),
+    );
   }
 
   // 获取弹幕类型显示文本
@@ -359,10 +355,8 @@ class _DanmakuListMenuState extends State<DanmakuListMenu> {
   }
 
   // 检查弹幕是否被过滤
-  bool _isDanmakuFiltered(Map<String, dynamic> danmaku) {
-    final videoState = Provider.of<VideoPlayerState>(context, listen: false);
-    return videoState.shouldBlockDanmaku(danmaku);
-  }
+  bool _isDanmakuFiltered(Map<String, dynamic> danmaku) =>
+      _controller.shouldBlock(danmaku);
 
   // 格式化时间显示
   String _formatTime(double timeInSeconds) {
@@ -379,11 +373,12 @@ class _DanmakuListMenuState extends State<DanmakuListMenu> {
         ? screenHeight - 150 // 手机屏幕减去标题栏等高度
         : screenHeight - 250; // 桌面屏幕减去标题栏等高度
 
-    return Consumer<VideoPlayerState>(
-      builder: (context, videoState, child) {
+    return ListenableBuilder(
+      listenable: _controller,
+      builder: (context, _) {
         final menuColors = PlayerMenuTheme.colorsOf(context);
-        final totalDanmakuCount = videoState.totalDanmakuCount;
-        final filteredDanmakuCount = videoState.danmakuList.length;
+        final totalDanmakuCount = _controller.totalCount;
+        final filteredDanmakuCount = _controller.filteredCount;
         final totalFilteredCount = totalDanmakuCount - filteredDanmakuCount;
 
         return BaseSettingsMenu(

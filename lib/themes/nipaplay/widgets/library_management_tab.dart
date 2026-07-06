@@ -39,9 +39,11 @@ import 'package:nipaplay/themes/nipaplay/widgets/webdav_connection_dialog.dart';
 import 'package:nipaplay/themes/nipaplay/widgets/smb_connection_dialog.dart';
 import 'package:nipaplay/utils/media_filename_parser.dart';
 import 'package:nipaplay/themes/nipaplay/widgets/custom_media_info_dialog.dart';
+import 'package:nipaplay/library/library_management_controller.dart';
 import 'package:nipaplay/utils/app_accent_color.dart';
 
-enum LibraryManagementSection { local, webdav, smb }
+export 'package:nipaplay/library/library_management_controller.dart'
+    show LibraryManagementSection;
 
 class _RemoteScrapeCandidate {
   final String filePath;
@@ -87,8 +89,6 @@ class _LibraryManagementTabState extends State<LibraryManagementTab> {
       'library_sort_option'; // 新增键用于保存排序选项
 
   final Map<String, List<io.FileSystemEntity>> _expandedFolderContents = {};
-  final Set<String> _expandedLocalFolders = {};
-  final Set<String> _loadingFolders = {};
   final ScrollController _listScrollController = ScrollController();
   final ScrollController _webdavScrollController = ScrollController();
   final ScrollController _smbScrollController = ScrollController();
@@ -98,24 +98,12 @@ class _LibraryManagementTabState extends State<LibraryManagementTab> {
   // 存储ScanService引用
   ScanService? _scanService;
 
-  // WebDAV/SMB 刮削进度状态
-  bool _isRemoteScraping = false;
-  double? _remoteScrapeProgress;
-  String _remoteScrapeMessage = '';
-  int _remoteScrapeLastProcessed = -1;
-  int _remoteScrapeTotal = 0;
+  final LibraryManagementController _libraryController =
+      LibraryManagementController();
 
-  // 排序相关状态
-  int _sortOption =
-      0; // 0: 文件名升序, 1: 文件名降序, 2: 修改时间升序, 3: 修改时间降序, 4: 大小升序, 5: 大小降序
-  static const List<String> _sortOptionLabels = [
-    '文件名 (A→Z)',
-    '文件名 (Z→A)',
-    '修改时间 (旧→新)',
-    '修改时间 (新→旧)',
-    '文件大小 (小→大)',
-    '文件大小 (大→小)',
-  ];
+  static const List<String> _sortOptionLabels =
+      LibraryManagementController.sortOptionLabels;
+
   final GlobalKey _sortDropdownKey = GlobalKey();
 
   static const Set<String> _batchMatchVideoExtensions = {
@@ -135,15 +123,8 @@ class _LibraryManagementTabState extends State<LibraryManagementTab> {
   // 网络资源相关状态
   List<WebDAVConnection> _webdavConnections = [];
   final Map<String, List<WebDAVFile>> _webdavFolderContents = {};
-  final Set<String> _expandedWebDAVFolders = {};
-  final Set<String> _loadingWebDAVFolders = {};
   List<SMBConnection> _smbConnections = [];
   final Map<String, List<SMBFileEntry>> _smbFolderContents = {};
-  final Set<String> _expandedSMBFolders = {};
-  final Set<String> _loadingSMBFolders = {};
-  String? _largeScreenSelectedLocalFolder;
-  String? _largeScreenSelectedWebDAVConnectionName;
-  String? _largeScreenSelectedSMBConnectionName;
 
   bool get _isRemoteMode =>
       kIsWeb &&
@@ -153,6 +134,11 @@ class _LibraryManagementTabState extends State<LibraryManagementTab> {
   @override
   void initState() {
     super.initState();
+    _libraryController.section = widget.section;
+    _libraryController.addListener(_onLibraryControllerChanged);
+    _searchController.addListener(() {
+      _libraryController.setSearchQuery(_searchController.text);
+    });
 
     // 延迟初始化，确保挂载完成
     if (widget.section == LibraryManagementSection.local) {
@@ -189,6 +175,7 @@ class _LibraryManagementTabState extends State<LibraryManagementTab> {
       try {
         final scanService = Provider.of<ScanService>(context, listen: false);
         _scanService = scanService; // 保存引用
+        _libraryController.attachScanService(scanService);
         print('初始化ScanService监听器开始');
         scanService.addListener(_checkScanResults);
         _hasScanServiceListener = true;
@@ -226,24 +213,22 @@ class _LibraryManagementTabState extends State<LibraryManagementTab> {
     }
   }
 
+  void _onLibraryControllerChanged() {
+    if (mounted) setState(() {});
+  }
+
   void _setRemoteScrapeState({
     bool? isScraping,
     String? message,
     double? progress,
     bool updateProgress = false,
   }) {
-    if (!mounted) return;
-    setState(() {
-      if (isScraping != null) {
-        _isRemoteScraping = isScraping;
-      }
-      if (message != null) {
-        _remoteScrapeMessage = message;
-      }
-      if (updateProgress) {
-        _remoteScrapeProgress = progress;
-      }
-    });
+    _libraryController.updateRemoteScrape(
+      active: isScraping,
+      message: message,
+      progress: progress,
+      clearProgress: updateProgress && progress == null,
+    );
   }
 
   void _updateRemoteScrapeProgress({
@@ -252,30 +237,16 @@ class _LibraryManagementTabState extends State<LibraryManagementTab> {
     required int processed,
     required int total,
   }) {
-    if (processed == _remoteScrapeLastProcessed &&
-        total == _remoteScrapeTotal) {
-      return;
-    }
-    _remoteScrapeLastProcessed = processed;
-    _remoteScrapeTotal = total;
-    final double progress =
-        total > 0 ? (processed / total).clamp(0.0, 1.0).toDouble() : 0.0;
-    _setRemoteScrapeState(
-      message: '$sourceLabel 刮削中：$folderName ($processed/$total)',
-      progress: progress,
-      updateProgress: true,
+    _libraryController.updateRemoteScrapeProgress(
+      sourceLabel: sourceLabel,
+      folderName: folderName,
+      processed: processed,
+      total: total,
     );
   }
 
   void _finishRemoteScrape(String message) {
-    _remoteScrapeLastProcessed = -1;
-    _remoteScrapeTotal = 0;
-    _setRemoteScrapeState(
-      isScraping: false,
-      message: message,
-      progress: null,
-      updateProgress: true,
-    );
+    _libraryController.finishRemoteScrape(message);
   }
 
   String _buildScrapeSummaryMessage({
@@ -396,6 +367,7 @@ class _LibraryManagementTabState extends State<LibraryManagementTab> {
 
   @override
   void dispose() {
+    _libraryController.removeListener(_onLibraryControllerChanged);
     // 安全移除监听器，使用保存的引用
     if (_hasScanServiceListener && _scanService != null) {
       _scanService!.removeListener(_checkScanResults);
@@ -716,7 +688,7 @@ class _LibraryManagementTabState extends State<LibraryManagementTab> {
       // 同种类型文件按选择的排序方式排序
       int result = 0;
 
-      switch (_sortOption) {
+      switch (_libraryController.sortOption) {
         case 0: // 文件名升序
           result = p
               .basename(a.path)
@@ -797,7 +769,7 @@ class _LibraryManagementTabState extends State<LibraryManagementTab> {
     final sortedPaths = List<String>.from(folderPaths);
     sortedPaths.sort((a, b) {
       int result = 0;
-      switch (_sortOption) {
+      switch (_libraryController.sortOption) {
         case 0:
           result = p
               .basename(a)
@@ -848,14 +820,12 @@ class _LibraryManagementTabState extends State<LibraryManagementTab> {
 
   Future<void> _loadFolderChildren(String folderPath) async {
     // 检查是否已经在加载中，避免重复加载
-    if (_loadingFolders.contains(folderPath)) {
+    if (_libraryController.loadingLocalFolders.contains(folderPath)) {
       return;
     }
 
     if (mounted) {
-      setState(() {
-        _loadingFolders.add(folderPath);
-      });
+      _libraryController.setLocalFolderLoading(folderPath, true);
     }
 
     try {
@@ -864,15 +834,13 @@ class _LibraryManagementTabState extends State<LibraryManagementTab> {
       if (mounted) {
         setState(() {
           _expandedFolderContents[folderPath] = children;
-          _loadingFolders.remove(folderPath);
         });
+        _libraryController.setLocalFolderLoading(folderPath, false);
       }
     } catch (e) {
       // 如果加载失败，确保移除加载状态
       if (mounted) {
-        setState(() {
-          _loadingFolders.remove(folderPath);
-        });
+        _libraryController.setLocalFolderLoading(folderPath, false);
       }
       debugPrint('加载文件夹内容失败: $folderPath, 错误: $e');
     }
@@ -912,8 +880,8 @@ class _LibraryManagementTabState extends State<LibraryManagementTab> {
     return entities.map<Widget>((entity) {
       if (entity is io.Directory) {
         final dirPath = entity.path;
-        final expanded = _expandedLocalFolders.contains(dirPath);
-        final loading = _loadingFolders.contains(dirPath);
+        final expanded = _libraryController.expandedLocalFolders.contains(dirPath);
+        final loading = _libraryController.loadingLocalFolders.contains(dirPath);
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -927,12 +895,12 @@ class _LibraryManagementTabState extends State<LibraryManagementTab> {
               secondaryTextColor: secondaryTextColor,
               onTap: () {
                 if (expanded) {
-                  setState(() => _expandedLocalFolders.remove(dirPath));
+                  _libraryController.setLocalFolderExpanded(dirPath, false);
                   return;
                 }
-                setState(() => _expandedLocalFolders.add(dirPath));
+                _libraryController.setLocalFolderExpanded(dirPath, true);
                 if (_expandedFolderContents[dirPath] == null &&
-                    !_loadingFolders.contains(dirPath)) {
+                    !_libraryController.loadingLocalFolders.contains(dirPath)) {
                   Future.microtask(() => _loadFolderChildren(dirPath));
                 }
               },
@@ -1130,9 +1098,9 @@ class _LibraryManagementTabState extends State<LibraryManagementTab> {
     if (sortOption < 0 || sortOption >= _sortOptionLabels.length) {
       return;
     }
-    if (sortOption == _sortOption) return;
+    if (sortOption == _libraryController.sortOption) return;
+    _libraryController.setSortOption(sortOption);
     setState(() {
-      _sortOption = sortOption;
       for (final contents in _expandedFolderContents.values) {
         _sortContents(contents);
       }
@@ -1153,7 +1121,7 @@ class _LibraryManagementTabState extends State<LibraryManagementTab> {
           .map((entry) => DropdownMenuItemData<int>(
                 title: entry.value,
                 value: entry.key,
-                isSelected: entry.key == _sortOption,
+                isSelected: entry.key == _libraryController.sortOption,
               ))
           .toList(),
     );
@@ -1184,7 +1152,7 @@ class _LibraryManagementTabState extends State<LibraryManagementTab> {
                 children: _sortOptionLabels.asMap().entries.map((entry) {
                   final index = entry.key;
                   final option = entry.value;
-                  final isSelected = _sortOption == index;
+                  final isSelected = _libraryController.sortOption == index;
                   return Container(
                     width: double.infinity,
                     margin: const EdgeInsets.symmetric(vertical: 1),
@@ -1517,9 +1485,7 @@ class _LibraryManagementTabState extends State<LibraryManagementTab> {
               ? savedSortOption
               : 0;
       if (mounted) {
-        setState(() {
-          _sortOption = resolvedSortOption;
-        });
+        _libraryController.setSortOption(resolvedSortOption);
       }
     } catch (e) {
       debugPrint('加载排序选项失败: $e');
@@ -2088,20 +2054,21 @@ class _LibraryManagementTabState extends State<LibraryManagementTab> {
             ),
         ],
         if (widget.section != LibraryManagementSection.local)
-          if (_isRemoteScraping || _remoteScrapeMessage.isNotEmpty)
+          if (_libraryController.isRemoteScraping ||
+              _libraryController.remoteScrapeMessage.isNotEmpty)
             Padding(
               padding:
                   const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(_remoteScrapeMessage,
+                  Text(_libraryController.remoteScrapeMessage,
                       style: TextStyle(color: scanMessageColor)),
-                  if (_isRemoteScraping)
+                  if (_libraryController.isRemoteScraping)
                     Padding(
                       padding: const EdgeInsets.only(top: 4.0),
                       child: LinearProgressIndicator(
-                        value: _remoteScrapeProgress,
+                        value: _libraryController.remoteScrapeProgress,
                         backgroundColor: scanProgressBackground,
                         valueColor: AlwaysStoppedAnimation<Color>(_accentColor),
                       ),
@@ -2137,7 +2104,7 @@ class _LibraryManagementTabState extends State<LibraryManagementTab> {
     final bool isBusy = isRemoteMode
         ? (sharedProvider?.isManagementLoading == true ||
             sharedProvider?.scanStatus?.isScanning == true)
-        : (scanService?.isScanning == true || _isRemoteScraping);
+        : (scanService?.isScanning == true || _libraryController.isRemoteScraping);
     final title = switch (widget.section) {
       LibraryManagementSection.webdav => 'WebDAV服务器',
       LibraryManagementSection.smb => 'SMB服务器',
@@ -2247,7 +2214,7 @@ class _LibraryManagementTabState extends State<LibraryManagementTab> {
           const SizedBox(width: 10),
           NipaplayLargeScreenActionButton(
             icon: Icons.sort_rounded,
-            label: _sortOptionLabels[_sortOption],
+            label: _sortOptionLabels[_libraryController.sortOption],
             onPressed: isBusy ? null : _showSortOptionsDialog,
           ),
           const SizedBox(width: 10),
@@ -2324,12 +2291,17 @@ class _LibraryManagementTabState extends State<LibraryManagementTab> {
     }
 
     if (widget.section != LibraryManagementSection.local &&
-        (_isRemoteScraping || _remoteScrapeMessage.isNotEmpty)) {
+        (_libraryController.isRemoteScraping ||
+            _libraryController.remoteScrapeMessage.isNotEmpty)) {
       statusCards.add(
         _buildLargeScreenProgressPanel(
           message:
-              _remoteScrapeMessage.isEmpty ? '正在刮削远程媒体' : _remoteScrapeMessage,
-          progress: _isRemoteScraping ? _remoteScrapeProgress : null,
+              _libraryController.remoteScrapeMessage.isEmpty
+                  ? '正在刮削远程媒体'
+                  : _libraryController.remoteScrapeMessage,
+          progress: _libraryController.isRemoteScraping
+              ? _libraryController.remoteScrapeProgress
+              : null,
           scanProgressBackground: scanProgressBackground,
         ),
       );
@@ -2451,8 +2423,8 @@ class _LibraryManagementTabState extends State<LibraryManagementTab> {
 
     final sortedFolders = _sortFolderPaths(filteredFolders);
     final selectedFolder =
-        sortedFolders.contains(_largeScreenSelectedLocalFolder)
-            ? _largeScreenSelectedLocalFolder
+        sortedFolders.contains(_libraryController.largeScreenSelectedLocalFolder)
+            ? _libraryController.largeScreenSelectedLocalFolder
             : sortedFolders.first;
 
     return Row(
@@ -2585,7 +2557,7 @@ class _LibraryManagementTabState extends State<LibraryManagementTab> {
     String folderPath,
     ScanService scanService,
   ) {
-    final isLoading = _loadingFolders.contains(folderPath);
+    final isLoading = _libraryController.loadingLocalFolders.contains(folderPath);
     final files = _expandedFolderContents[folderPath] ?? const [];
     if (!isLoading && !_expandedFolderContents.containsKey(folderPath)) {
       Future.microtask(() => _loadFolderChildren(folderPath));
@@ -2661,7 +2633,7 @@ class _LibraryManagementTabState extends State<LibraryManagementTab> {
     }
     final selectedConnection = filteredConnections.firstWhere(
       (connection) =>
-          connection.name == _largeScreenSelectedWebDAVConnectionName,
+          connection.name == _libraryController.largeScreenSelectedWebdavConnectionName,
       orElse: () => filteredConnections.first,
     );
 
@@ -2729,7 +2701,7 @@ class _LibraryManagementTabState extends State<LibraryManagementTab> {
 
   Widget _buildLargeScreenWebDAVConnectionDetail(WebDAVConnection connection) {
     final key = '${connection.name}:/';
-    final isLoading = _loadingWebDAVFolders.contains(key);
+    final isLoading = _libraryController.loadingWebdavFolders.contains(key);
     if (!isLoading && !_webdavFolderContents.containsKey(connection.name)) {
       Future.microtask(() => _loadWebDAVFolderChildren(connection, '/'));
     }
@@ -2796,7 +2768,7 @@ class _LibraryManagementTabState extends State<LibraryManagementTab> {
       );
     }
     final selectedConnection = filteredConnections.firstWhere(
-      (connection) => connection.name == _largeScreenSelectedSMBConnectionName,
+      (connection) => connection.name == _libraryController.largeScreenSelectedSmbConnectionName,
       orElse: () => filteredConnections.first,
     );
 
@@ -2866,7 +2838,7 @@ class _LibraryManagementTabState extends State<LibraryManagementTab> {
 
   Widget _buildLargeScreenSMBConnectionDetail(SMBConnection connection) {
     final key = '${connection.name}:/';
-    final isLoading = _loadingSMBFolders.contains(key);
+    final isLoading = _libraryController.loadingSmbFolders.contains(key);
     final hostLabel = connection.port != 445
         ? '${connection.host}:${connection.port}'
         : connection.host;
@@ -2994,31 +2966,25 @@ class _LibraryManagementTabState extends State<LibraryManagementTab> {
   }
 
   void _selectLargeScreenLocalFolder(String folderPath) {
-    setState(() {
-      _largeScreenSelectedLocalFolder = folderPath;
-    });
+    _libraryController.selectLargeScreenLocalFolder(folderPath);
     if (_expandedFolderContents[folderPath] == null &&
-        !_loadingFolders.contains(folderPath)) {
+        !_libraryController.loadingLocalFolders.contains(folderPath)) {
       _loadFolderChildren(folderPath);
     }
   }
 
   void _selectLargeScreenWebDAVConnection(WebDAVConnection connection) {
-    setState(() {
-      _largeScreenSelectedWebDAVConnectionName = connection.name;
-    });
+    _libraryController.selectLargeScreenWebdavConnection(connection.name);
     if (_webdavFolderContents[connection.name] == null &&
-        !_loadingWebDAVFolders.contains('${connection.name}:/')) {
+        !_libraryController.loadingWebdavFolders.contains('${connection.name}:/')) {
       _loadWebDAVFolderChildren(connection, '/');
     }
   }
 
   void _selectLargeScreenSMBConnection(SMBConnection connection) {
-    setState(() {
-      _largeScreenSelectedSMBConnectionName = connection.name;
-    });
+    _libraryController.selectLargeScreenSmbConnection(connection.name);
     if (_smbFolderContents[connection.name] == null &&
-        !_loadingSMBFolders.contains('${connection.name}:/')) {
+        !_libraryController.loadingSmbFolders.contains('${connection.name}:/')) {
       _loadSMBFolderChildren(connection, '/');
     }
   }
@@ -3733,11 +3699,11 @@ class _LibraryManagementTabState extends State<LibraryManagementTab> {
               onExpansionChanged: (isExpanded) {
                 if (isExpanded &&
                     _expandedFolderContents[folderPath] == null &&
-                    !_loadingFolders.contains(folderPath)) {
+                    !_libraryController.loadingLocalFolders.contains(folderPath)) {
                   Future.microtask(() => _loadFolderChildren(folderPath));
                 }
               },
-              children: _loadingFolders.contains(folderPath)
+              children: _libraryController.loadingLocalFolders.contains(folderPath)
                   ? [
                       Center(
                         child: Padding(
@@ -3932,7 +3898,7 @@ class _LibraryManagementTabState extends State<LibraryManagementTab> {
               _loadWebDAVFolderChildren(connection, '/');
             }
           },
-          children: _loadingWebDAVFolders.contains('${connection.name}:/')
+          children: _libraryController.loadingWebdavFolders.contains('${connection.name}:/')
               ? [
                   Center(
                     child: Padding(
@@ -4025,7 +3991,7 @@ class _LibraryManagementTabState extends State<LibraryManagementTab> {
               _loadSMBFolderChildren(connection, '/');
             }
           },
-          children: _loadingSMBFolders.contains('${connection.name}:/')
+          children: _libraryController.loadingSmbFolders.contains('${connection.name}:/')
               ? [
                   Center(
                     child: Padding(
@@ -4054,7 +4020,7 @@ class _LibraryManagementTabState extends State<LibraryManagementTab> {
     final key = '${connection.name}:$path';
     final contents = _webdavFolderContents[key];
 
-    if (_loadingWebDAVFolders.contains(key)) {
+    if (_libraryController.loadingWebdavFolders.contains(key)) {
       return [
         Center(
             child: Padding(
@@ -4108,8 +4074,8 @@ class _LibraryManagementTabState extends State<LibraryManagementTab> {
       ...contents.map((file) {
         if (file.isDirectory) {
           final folderKey = '${connection.name}:${file.path}';
-          final expanded = _expandedWebDAVFolders.contains(folderKey);
-          final loading = _loadingWebDAVFolders.contains(folderKey);
+          final expanded = _libraryController.expandedWebdavFolders.contains(folderKey);
+          final loading = _libraryController.loadingWebdavFolders.contains(folderKey);
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -4132,10 +4098,10 @@ class _LibraryManagementTabState extends State<LibraryManagementTab> {
                 ],
                 onTap: () {
                   if (expanded) {
-                    setState(() => _expandedWebDAVFolders.remove(folderKey));
+                    _libraryController.setWebdavFolderExpanded(folderKey, false);
                     return;
                   }
-                  setState(() => _expandedWebDAVFolders.add(folderKey));
+                  _libraryController.setWebdavFolderExpanded(folderKey, true);
                   if (_webdavFolderContents[folderKey] == null && !loading) {
                     _loadWebDAVFolderChildren(connection, file.path);
                   }
@@ -4255,7 +4221,7 @@ class _LibraryManagementTabState extends State<LibraryManagementTab> {
     final key = '${connection.name}:$path';
     final contents = _smbFolderContents[key];
 
-    if (_loadingSMBFolders.contains(key)) {
+    if (_libraryController.loadingSmbFolders.contains(key)) {
       return [
         Center(
             child: Padding(
@@ -4315,8 +4281,8 @@ class _LibraryManagementTabState extends State<LibraryManagementTab> {
     widgets.addAll(contents.map((file) {
       if (file.isDirectory) {
         final folderKey = '${connection.name}:${file.path}';
-        final expanded = _expandedSMBFolders.contains(folderKey);
-        final loading = _loadingSMBFolders.contains(folderKey);
+        final expanded = _libraryController.expandedSmbFolders.contains(folderKey);
+        final loading = _libraryController.loadingSmbFolders.contains(folderKey);
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -4339,10 +4305,10 @@ class _LibraryManagementTabState extends State<LibraryManagementTab> {
               ],
               onTap: () {
                 if (expanded) {
-                  setState(() => _expandedSMBFolders.remove(folderKey));
+                  _libraryController.setSmbFolderExpanded(folderKey, false);
                   return;
                 }
-                setState(() => _expandedSMBFolders.add(folderKey));
+                _libraryController.setSmbFolderExpanded(folderKey, true);
                 if (_smbFolderContents[folderKey] == null && !loading) {
                   _loadSMBFolderChildren(connection, file.path);
                 }
@@ -4454,14 +4420,12 @@ class _LibraryManagementTabState extends State<LibraryManagementTab> {
       WebDAVConnection connection, String path) async {
     final key = '${connection.name}:$path';
 
-    if (_loadingWebDAVFolders.contains(key)) return;
+    if (_libraryController.loadingWebdavFolders.contains(key)) return;
 
     // 使用Future.microtask延迟setState调用，避免在build过程中调用
     Future.microtask(() {
       if (mounted) {
-        setState(() {
-          _loadingWebDAVFolders.add(key);
-        });
+        _libraryController.setWebdavFolderLoading(key, true);
       }
     });
 
@@ -4474,14 +4438,12 @@ class _LibraryManagementTabState extends State<LibraryManagementTab> {
       if (mounted) {
         setState(() {
           _webdavFolderContents[key] = files;
-          _loadingWebDAVFolders.remove(key);
         });
+        _libraryController.setWebdavFolderLoading(key, false);
       }
     } catch (e) {
       if (mounted) {
-        setState(() {
-          _loadingWebDAVFolders.remove(key);
-        });
+        _libraryController.setWebdavFolderLoading(key, false);
         BlurSnackBar.show(context, '加载WebDAV文件夹失败: $e');
       }
     }
@@ -4610,7 +4572,7 @@ class _LibraryManagementTabState extends State<LibraryManagementTab> {
     );
 
     if (confirm == true && mounted) {
-      if (_isRemoteScraping) {
+      if (_libraryController.isRemoteScraping) {
         BlurSnackBar.show(context, '已有刮削任务在进行中，请稍后再试。');
         return;
       }
@@ -4771,13 +4733,11 @@ class _LibraryManagementTabState extends State<LibraryManagementTab> {
   Future<void> _loadSMBFolderChildren(
       SMBConnection connection, String path) async {
     final key = '${connection.name}:$path';
-    if (_loadingSMBFolders.contains(key)) return;
+    if (_libraryController.loadingSmbFolders.contains(key)) return;
 
     Future.microtask(() {
       if (mounted) {
-        setState(() {
-          _loadingSMBFolders.add(key);
-        });
+        _libraryController.setSmbFolderLoading(key, true);
       }
     });
 
@@ -4790,14 +4750,12 @@ class _LibraryManagementTabState extends State<LibraryManagementTab> {
       if (mounted) {
         setState(() {
           _smbFolderContents[key] = files;
-          _loadingSMBFolders.remove(key);
         });
+        _libraryController.setSmbFolderLoading(key, false);
       }
     } catch (e) {
       if (mounted) {
-        setState(() {
-          _loadingSMBFolders.remove(key);
-        });
+        _libraryController.setSmbFolderLoading(key, false);
         BlurSnackBar.show(context, '加载SMB文件夹失败: $e');
       }
     }
@@ -4827,7 +4785,7 @@ class _LibraryManagementTabState extends State<LibraryManagementTab> {
     );
 
     if (confirm == true && mounted) {
-      if (_isRemoteScraping) {
+      if (_libraryController.isRemoteScraping) {
         BlurSnackBar.show(context, '已有刮削任务在进行中，请稍后再试。');
         return;
       }
@@ -5012,7 +4970,7 @@ class _LibraryManagementTabState extends State<LibraryManagementTab> {
       setState(() {
         _smbFolderContents
             .removeWhere((key, value) => key.startsWith('${connection.name}:'));
-        _expandedSMBFolders
+        _libraryController.expandedSmbFolders
             .removeWhere((key) => key.startsWith('${connection.name}:'));
       });
       BlurSnackBar.show(context, 'SMB连接已删除');
@@ -5030,7 +4988,7 @@ class _LibraryManagementTabState extends State<LibraryManagementTab> {
           setState(() {
             _smbFolderContents.removeWhere(
                 (key, value) => key.startsWith('${connection.name}:'));
-            _expandedSMBFolders
+            _libraryController.expandedSmbFolders
                 .removeWhere((key) => key.startsWith('${connection.name}:'));
           });
           if (ok) {
@@ -5049,7 +5007,7 @@ class _LibraryManagementTabState extends State<LibraryManagementTab> {
           _smbConnections = SMBService.instance.connections;
           _smbFolderContents.removeWhere(
               (key, value) => key.startsWith('${connection.name}:'));
-          _expandedSMBFolders
+          _libraryController.expandedSmbFolders
               .removeWhere((key) => key.startsWith('${connection.name}:'));
         });
         final updated = SMBService.instance.getConnection(connection.name);
@@ -5144,7 +5102,7 @@ class _LibraryManagementTabState extends State<LibraryManagementTab> {
         // 清理相关的文件夹内容缓存
         _webdavFolderContents
             .removeWhere((key, value) => key.startsWith('${connection.name}:'));
-        _expandedWebDAVFolders
+        _libraryController.expandedWebdavFolders
             .removeWhere((key) => key.startsWith('${connection.name}:'));
       });
       BlurSnackBar.show(context, 'WebDAV连接已删除');

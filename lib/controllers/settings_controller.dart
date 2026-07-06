@@ -1,3 +1,7 @@
+import 'dart:convert';
+
+import 'package:nipaplay/constants/settings_keys.dart';
+import 'package:nipaplay/utils/settings_storage.dart';
 import 'package:shelf/shelf.dart';
 import 'package:shelf_router/shelf_router.dart';
 
@@ -6,14 +10,23 @@ class SettingsController {
 
   SettingsController() {
     _router.get('/', _getSettings);
-    // 在这里添加更多的设置路由
   }
 
   Future<Response> _getSettings(Request request) async {
-    // TODO: 实现获取所有设置的逻辑
-    return Response.ok('{}');
+    final themeMode =
+        await SettingsStorage.loadString('themeMode', defaultValue: 'system');
+    final labsNextPlusPlus = await SettingsStorage.loadBool(
+      SettingsKeys.labsEnableNextPlusPlusEngine,
+      defaultValue: true,
+    );
+    return Response.ok(
+      jsonEncode({
+        'themeMode': themeMode,
+        'labsEnableNextPlusPlusEngine': labsNextPlusPlus,
+      }),
+      headers: const {'content-type': 'application/json; charset=utf-8'},
+    );
   }
 
   Router get router => _router;
 }
-

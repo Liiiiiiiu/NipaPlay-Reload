@@ -164,6 +164,7 @@ Alignment _resolveStartupWindowAlignment(
 
 void main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
+  await SettingsStorage.ensureReady();
   _installFrameTimingTrace();
   await ensureLinuxSystemFontLoaded();
   await globals.initializeStartupDeviceProfile();
@@ -492,16 +493,24 @@ void main(List<String> args) async {
 
     // 初始化观看记录管理器
     WatchHistoryManager.initialize(),
-
-    // 初始化自动同步服务（仅桌面端）
-    if (globals.isDesktop)
-      AutoSyncService.instance.initialize()
-    else
-      Future.value(),
-
-    // SMB 本地代理（用于 SMB 文件按 HTTP/Range 播放与匹配）
-    if (!kIsWeb) SMBProxyService.instance.initialize() else Future.value(),
   ]).then((results) async {
+    // 非关键服务：后台初始化，不阻塞首屏
+    Future.microtask(() async {
+      if (globals.isDesktop) {
+        try {
+          await AutoSyncService.instance.initialize();
+        } catch (e) {
+          debugPrint('AutoSync 后台初始化失败: $e');
+        }
+      }
+      if (!kIsWeb) {
+        try {
+          await SMBProxyService.instance.initialize();
+        } catch (e) {
+          debugPrint('SMBProxy 后台初始化失败: $e');
+        }
+      }
+    });
     // BangumiService初始化完成后，检查并刷新缺少标签的缓存
     Future.microtask(() async {
       try {

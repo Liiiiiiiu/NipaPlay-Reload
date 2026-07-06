@@ -1,7 +1,9 @@
+import 'package:nipaplay/media_server/media_server_facade.dart';
+import 'package:nipaplay/models/jellyfin_transcode_settings.dart';
 import 'package:nipaplay/player_abstraction/player_factory.dart';
+import 'package:nipaplay/providers/emby_transcode_provider.dart';
+import 'package:nipaplay/providers/jellyfin_transcode_provider.dart';
 import 'package:nipaplay/utils/video_player_state.dart';
-import 'package:nipaplay/services/jellyfin_service.dart';
-import 'package:nipaplay/services/emby_service.dart';
 
 /// 播放器菜单中可能出现的功能面板 ID
 enum PlayerMenuPaneId {
@@ -107,17 +109,8 @@ class PlayerMenuContext {
       videoState.currentVideoPath != null || videoState.animeId != null;
 
   bool get isServerStreaming =>
-      (videoState.currentVideoPath?.startsWith('jellyfin://') ?? false) ||
-      (videoState.currentVideoPath?.startsWith('emby://') ?? false);
+      MediaServerFacade.isServerStreamingPath(videoState.currentVideoPath);
 
-  bool get isTranscodeEnabledForCurrentSource {
-    final path = videoState.currentVideoPath ?? '';
-    if (path.startsWith('jellyfin://')) {
-      return JellyfinService.instance.isTranscodeEnabled;
-    }
-    if (path.startsWith('emby://')) {
-      return EmbyService.instance.isTranscodeEnabled;
-    }
-    return true;
-  }
+  bool get isTranscodeEnabledForCurrentSource =>
+      MediaServerFacade.isTranscodeEnabledForPath(videoState.currentVideoPath);
 }

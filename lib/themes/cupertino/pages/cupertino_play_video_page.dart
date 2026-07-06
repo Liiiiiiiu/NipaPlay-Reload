@@ -407,6 +407,40 @@ class _CupertinoPlayVideoPageState extends State<CupertinoPlayVideoPage> {
     }
   }
 
+  Future<void> _toggleStreamRecording(VideoPlayerState videoState) async {
+    try {
+      if (videoState.isStreamRecording) {
+        final path = await videoState.stopStreamRecording();
+        if (!mounted) return;
+        AdaptiveSnackBar.show(
+          context,
+          message: path == null ? '停止录制失败' : '录制已保存: $path',
+          type: path == null
+              ? AdaptiveSnackBarType.error
+              : AdaptiveSnackBarType.success,
+        );
+        return;
+      }
+
+      final path = await videoState.startStreamRecording();
+      if (!mounted) return;
+      AdaptiveSnackBar.show(
+        context,
+        message: path == null ? '开始录制失败' : '正在录制…',
+        type: path == null
+            ? AdaptiveSnackBarType.error
+            : AdaptiveSnackBarType.success,
+      );
+    } catch (e) {
+      if (!mounted) return;
+      AdaptiveSnackBar.show(
+        context,
+        message: '录制失败: $e',
+        type: AdaptiveSnackBarType.error,
+      );
+    }
+  }
+
   Future<void> _closePlayback(VideoPlayerState videoState) async {
     final shouldPop = await _requestExit(videoState);
     if (shouldPop && mounted) {
@@ -454,6 +488,15 @@ class _CupertinoPlayVideoPageState extends State<CupertinoPlayVideoPage> {
         enabled: videoState.hasVideo,
         onPressed: () => unawaited(_captureScreenshot(videoState)),
       ),
+      if (videoState.supportsStreamRecording)
+        ContextMenuAction(
+          icon: videoState.isStreamRecording
+              ? Icons.stop_circle_outlined
+              : Icons.fiber_manual_record,
+          label: videoState.isStreamRecording ? '停止录制' : '录制',
+          enabled: videoState.hasVideo,
+          onPressed: () => unawaited(_toggleStreamRecording(videoState)),
+        ),
       ContextMenuAction(
         icon: Icons.double_arrow_rounded,
         label: '跳过',
@@ -780,11 +823,14 @@ class _CupertinoPlayVideoPageState extends State<CupertinoPlayVideoPage> {
     final bool showShareButton =
         SystemShareService.isSupported && !globals.isDesktop;
     final bool showScreenshotButton = !kIsWeb && globals.isPhone;
+    final bool showRecordingButton =
+        videoState.supportsStreamRecording && !globals.isDesktop;
     final bool showAirPlayButton =
         !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
 
     final int rightButtonCount = (showAirPlayButton ? 1 : 0) +
         (showScreenshotButton ? 1 : 0) +
+        (showRecordingButton ? 1 : 0) +
         (showShareButton ? 1 : 0);
     final double rightButtonsWidth = rightButtonCount > 0
         ? rightButtonCount * 42.0 + (rightButtonCount - 1) * 12.0
@@ -917,6 +963,21 @@ class _CupertinoPlayVideoPageState extends State<CupertinoPlayVideoPage> {
                               onPressed: () {
                                 videoState.resetHideControlsTimer();
                                 _captureScreenshotNipaplay(videoState);
+                              },
+                            ),
+                          ],
+                          if (showRecordingButton) ...[
+                            const SizedBox(width: 12),
+                            ShadowActionButton(
+                              tooltip: videoState.isStreamRecording
+                                  ? '停止录制'
+                                  : '录制',
+                              icon: videoState.isStreamRecording
+                                  ? Icons.stop_circle_outlined
+                                  : Icons.fiber_manual_record,
+                              onPressed: () {
+                                videoState.resetHideControlsTimer();
+                                unawaited(_toggleStreamRecording(videoState));
                               },
                             ),
                           ],

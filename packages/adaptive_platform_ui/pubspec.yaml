@@ -7,7 +7,7 @@ screenshots:
     path: img/liquid-glass-demo.png
 
 environment:
-  sdk: ^3.9.2
+  sdk: ^3.5.3
   flutter: ">=1.17.0"
 
 dependencies:

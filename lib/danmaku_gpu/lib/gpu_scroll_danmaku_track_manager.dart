@@ -19,11 +19,17 @@ class GPUScrollDanmakuTrackManager {
   GPUScrollDanmakuTrackManager({required this.config});
 
   void updateLayout(Size size) {
-    if (_lastScreenSize != size) {
-      _lastScreenSize = size;
-      _maxTracks = (size.height * config.screenUsageRatio / config.trackHeight).floor();
-      _trackItems.clear(); // 尺寸变化时清空轨道，重新计算
+    if (_lastScreenSize == size) return;
+    _lastScreenSize = size;
+    final newMaxTracks =
+        (size.height * config.screenUsageRatio / config.trackHeight).floor();
+    if (newMaxTracks <= 0) {
+      _maxTracks = 0;
+      _trackItems.clear();
+      return;
     }
+    _trackItems.removeWhere((trackId, _) => trackId >= newMaxTracks);
+    _maxTracks = newMaxTracks;
   }
 
   /// 为滚动弹幕分配一个不重叠的轨道

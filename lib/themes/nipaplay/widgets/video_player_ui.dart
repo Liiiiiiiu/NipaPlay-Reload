@@ -27,9 +27,82 @@ import 'loading_overlay.dart';
 import 'macos_hdr_probe_overlay.dart';
 import 'vertical_indicator.dart';
 import 'video_upload_ui.dart';
+import 'stable_video_texture.dart';
+import 'video_surface_host.dart';
 import 'playback_info_menu.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:video_player/video_player.dart';
+
+class _VideoPlayerShellSnapshot {
+  const _VideoPlayerShellSnapshot({
+    required this.hasVideo,
+    required this.videoSurfaceReady,
+    required this.status,
+    required this.error,
+    required this.isInFinalLoadingPhase,
+    required this.prefersPlatformVideoSurface,
+    required this.usesWindowOverlayVideoSurface,
+    required this.loadingPhase,
+    required this.statusMessageCount,
+    required this.animeTitle,
+    required this.episodeTitle,
+    required this.currentVideoPath,
+    required this.animeId,
+    required this.isStreamRecording,
+  });
+
+  final bool hasVideo;
+  final bool videoSurfaceReady;
+  final PlayerStatus status;
+  final String? error;
+  final bool isInFinalLoadingPhase;
+  final bool prefersPlatformVideoSurface;
+  final bool usesWindowOverlayVideoSurface;
+  final bool loadingPhase;
+  final int statusMessageCount;
+  final String? animeTitle;
+  final String? episodeTitle;
+  final String? currentVideoPath;
+  final int? animeId;
+  final bool isStreamRecording;
+
+  @override
+  bool operator ==(Object other) {
+    return other is _VideoPlayerShellSnapshot &&
+        hasVideo == other.hasVideo &&
+        videoSurfaceReady == other.videoSurfaceReady &&
+        status == other.status &&
+        error == other.error &&
+        isInFinalLoadingPhase == other.isInFinalLoadingPhase &&
+        prefersPlatformVideoSurface == other.prefersPlatformVideoSurface &&
+        usesWindowOverlayVideoSurface == other.usesWindowOverlayVideoSurface &&
+        loadingPhase == other.loadingPhase &&
+        statusMessageCount == other.statusMessageCount &&
+        animeTitle == other.animeTitle &&
+        episodeTitle == other.episodeTitle &&
+        currentVideoPath == other.currentVideoPath &&
+        animeId == other.animeId &&
+        isStreamRecording == other.isStreamRecording;
+  }
+
+  @override
+  int get hashCode => Object.hash(
+        hasVideo,
+        videoSurfaceReady,
+        status,
+        error,
+        isInFinalLoadingPhase,
+        prefersPlatformVideoSurface,
+        usesWindowOverlayVideoSurface,
+        loadingPhase,
+        statusMessageCount,
+        animeTitle,
+        episodeTitle,
+        currentVideoPath,
+        animeId,
+        isStreamRecording,
+      );
+}
 
 class VideoPlayerUI extends StatefulWidget {
   final Widget? emptyPlaceholder;
@@ -78,6 +151,15 @@ class _VideoPlayerUIState extends State<VideoPlayerUI>
   // <<< ADDED: Hold a reference to VideoPlayerState for managing the callback
   VideoPlayerState? _videoPlayerStateInstance;
   int? _macosNativeVideoViewId;
+  final GlobalKey _videoSurfaceHostKey = GlobalKey();
+
+  bool _shouldShowLoadingOverlay(VideoPlayerState videoState) {
+    if (videoState.videoSurfaceReady) {
+      return false;
+    }
+    return videoState.status == PlayerStatus.loading ||
+        videoState.status == PlayerStatus.recognizing;
+  }
 
   bool _isRepeatableShortcut(LogicalKeyboardKey key) {
     return key == LogicalKeyboardKey.arrowLeft ||
@@ -278,10 +360,11 @@ class _VideoPlayerUIState extends State<VideoPlayerUI>
       }
       return const SizedBox.shrink();
     }
-    if (textureId == null || textureId < 0) {
-      return const SizedBox.shrink();
-    }
-    return Texture(textureId: textureId, filterQuality: FilterQuality.medium);
+    return StableVideoTexture(
+      key: ValueKey<String>(videoState.currentVideoPath ?? 'idle'),
+      player: videoState.player,
+      filterQuality: FilterQuality.medium,
+    );
   }
 
   void _updateMacOSNativeVideoViewId(int? viewId) {
@@ -306,33 +389,21 @@ class _VideoPlayerUIState extends State<VideoPlayerUI>
   }
 
   Widget _buildVideoSurfaceStage(VideoPlayerState videoState, int? textureId) {
-    if (_shouldUseWindowHostedVideoOverlay(videoState)) {
-      // iOS only: the window-overlay plane mirrors this Flutter rect, so keep
-      // it sized to the video aspect ratio and centered. This preserves the
-      // iPhone notch-safe path and keeps iPad video from anchoring at the
-      // top-left of a full-bleed native plane.
-      //
-      // macOS keeps the full-bleed surface: Erika letterboxes natively into
-      // the reserved plane. Flutter must NOT shrink the plane or paint around
-      // it, or the app UI behind shows through the transparent bars.
-      if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
-        return Center(
-          child: AspectRatio(
-            aspectRatio: videoState.aspectRatio,
-            child: _buildVideoSurface(videoState, textureId),
-          ),
-        );
-      }
-      return _buildVideoSurface(videoState, textureId);
+    if (videoState.player.prefersPlatformVideoSurface ||
+        kIsWeb ||
+        _shouldUseWindowHostedVideoOverlay(videoState)) {
+      return ColoredBox(
+        color: Colors.black,
+        child: _buildVideoSurface(videoState, textureId),
+      );
     }
 
-    final surface = Center(
-      child: AspectRatio(
-        aspectRatio: videoState.aspectRatio,
-        child: _buildVideoSurface(videoState, textureId),
-      ),
+    return VideoSurfaceHost(
+      key: _videoSurfaceHostKey,
+      player: videoState.player,
+      aspectRatio: videoState.aspectRatio,
+      sessionKey: videoState.currentVideoPath ?? 'idle',
     );
-    return ColoredBox(color: Colors.black, child: surface);
   }
 
   bool _shouldShowMacOSHdrProbe(VideoPlayerState videoState) {
@@ -826,6 +897,42 @@ class _VideoPlayerUIState extends State<VideoPlayerUI>
     }
   }
 
+  Future<void> _toggleStreamRecording(VideoPlayerState videoState) async {
+    try {
+      if (videoState.isStreamRecording) {
+        final path = await videoState.stopStreamRecording();
+        if (!mounted) return;
+        if (path == null || path.isEmpty) {
+          BlurSnackBar.show(context, '停止录制失败');
+          return;
+        }
+        BlurSnackBar.show(
+          context,
+          '录制已保存',
+          actionText: '打开',
+          onAction: () => unawaited(_openScreenshot(path)),
+        );
+        return;
+      }
+
+      final path = await videoState.startStreamRecording();
+      if (!mounted) return;
+      if (path == null || path.isEmpty) {
+        BlurSnackBar.show(
+          context,
+          videoState.hasVideo && videoState.status != PlayerStatus.playing
+              ? '请先播放再录制'
+              : '开始录制失败（需 MDK/Media Kit 内核）',
+        );
+        return;
+      }
+      BlurSnackBar.show(context, '正在录制本地流…\n$path');
+    } catch (e) {
+      if (!mounted) return;
+      BlurSnackBar.show(context, '录制失败: $e');
+    }
+  }
+
   List<ContextMenuAction> _buildContextMenuActions(
     VideoPlayerState videoState,
   ) {
@@ -866,6 +973,15 @@ class _VideoPlayerUIState extends State<VideoPlayerUI>
         enabled: videoState.hasVideo,
         onPressed: () => unawaited(_captureScreenshot(videoState)),
       ),
+      if (videoState.supportsStreamRecording)
+        ContextMenuAction(
+          icon: videoState.isStreamRecording
+              ? Icons.stop_circle_outlined
+              : Icons.fiber_manual_record,
+          label: videoState.isStreamRecording ? '停止录制' : '录制',
+          enabled: videoState.hasVideo,
+          onPressed: () => unawaited(_toggleStreamRecording(videoState)),
+        ),
       ContextMenuAction(
         icon: Icons.double_arrow_rounded,
         label: '跳过',
@@ -910,50 +1026,75 @@ class _VideoPlayerUIState extends State<VideoPlayerUI>
 
   @override
   Widget build(BuildContext context) {
-    return Consumer<VideoPlayerState>(
-      builder: (context, videoState, child) {
-        return ValueListenableBuilder<int?>(
-          valueListenable: videoState.player.textureId,
-          builder: (context, textureId, _) {
-            final hasRenderableVideoSurface = kIsWeb ||
-                videoState.player.prefersPlatformVideoSurface ||
-                (textureId != null && textureId >= 0);
+    return Selector<VideoPlayerState, _VideoPlayerShellSnapshot>(
+      selector: (_, videoState) => _VideoPlayerShellSnapshot(
+        hasVideo: videoState.hasVideo,
+        videoSurfaceReady: videoState.videoSurfaceReady,
+        status: videoState.status,
+        error: videoState.error,
+        isInFinalLoadingPhase: videoState.isInFinalLoadingPhase,
+        prefersPlatformVideoSurface:
+            videoState.player.prefersPlatformVideoSurface,
+        usesWindowOverlayVideoSurface:
+            videoState.player.usesWindowOverlayVideoSurface,
+        loadingPhase: videoState.status == PlayerStatus.loading ||
+            videoState.status == PlayerStatus.recognizing,
+        statusMessageCount: videoState.statusMessages.length,
+        animeTitle: videoState.animeTitle,
+        episodeTitle: videoState.episodeTitle,
+        currentVideoPath: videoState.currentVideoPath,
+        animeId: videoState.animeId,
+        isStreamRecording: videoState.isStreamRecording,
+      ),
+      builder: (context, shell, _) {
+        final videoState = context.read<VideoPlayerState>();
+        return _buildVideoShell(context, videoState, shell);
+      },
+    );
+  }
 
-            final shouldKeepNativeSurface = _shouldKeepWindowHostedVideoSurface(
-              videoState,
-            );
+  Widget _buildVideoShell(
+    BuildContext context,
+    VideoPlayerState videoState,
+    _VideoPlayerShellSnapshot shell,
+  ) {
+    final shouldKeepNativeSurface = _shouldKeepWindowHostedVideoSurface(
+      videoState,
+    );
+    final shouldShowVideoLayer = shell.hasVideo || shouldKeepNativeSurface;
+    final hasRenderableVideoSurface = kIsWeb ||
+        shell.prefersPlatformVideoSurface ||
+        shell.videoSurfaceReady ||
+        shouldShowVideoLayer;
 
-            if (!videoState.hasVideo && !shouldKeepNativeSurface) {
-              final placeholder =
-                  widget.emptyPlaceholder ?? const VideoUploadUI();
-              return Stack(
-                children: [
-                  placeholder,
-                  if (videoState.status == PlayerStatus.recognizing ||
-                      videoState.status == PlayerStatus.loading)
-                    LoadingOverlay(
-                      messages: videoState.statusMessages,
-                      backgroundOpacity: 0.5,
-                      highPriorityAnimation: !videoState.isInFinalLoadingPhase,
-                      animeTitle: videoState.animeTitle,
-                      episodeTitle: videoState.episodeTitle,
-                      fileName: videoState.currentVideoPath?.split('/').last,
-                      animeId: videoState.animeId,
-                    ),
-                ],
-              );
-            }
+    if (!shouldShowVideoLayer) {
+      final placeholder = widget.emptyPlaceholder ?? const VideoUploadUI();
+      return Stack(
+        children: [
+          placeholder,
+          if (_shouldShowLoadingOverlay(videoState))
+            LoadingOverlay(
+              messages: videoState.statusMessages,
+              backgroundOpacity: 0.5,
+              highPriorityAnimation: !shell.isInFinalLoadingPhase,
+              animeTitle: shell.animeTitle,
+              episodeTitle: shell.episodeTitle,
+              fileName: shell.currentVideoPath?.split('/').last,
+              animeId: shell.animeId,
+            ),
+        ],
+      );
+    }
 
-            if (videoState.error != null) {
-              return const SizedBox.shrink();
-            }
+    if (shell.error != null) {
+      return const SizedBox.shrink();
+    }
 
-            if (_isMacOSHdrVideoOnlyEnabled &&
-                videoState.player.prefersPlatformVideoSurface) {
-              return _buildVideoSurfaceStage(videoState, textureId);
-            }
+    if (_isMacOSHdrVideoOnlyEnabled && shell.prefersPlatformVideoSurface) {
+      return _buildVideoSurfaceStage(videoState, null);
+    }
 
-            if (hasRenderableVideoSurface) {
+    if (hasRenderableVideoSurface || shouldShowVideoLayer) {
               return MouseRegion(
                 onHover: _handleMouseMove,
                 onExit: _handleMouseExit,
@@ -1009,7 +1150,7 @@ class _VideoPlayerUIState extends State<VideoPlayerUI>
                                       child: RepaintBoundary(
                                         child: _buildVideoSurfaceStage(
                                           videoState,
-                                          textureId,
+                                          null,
                                         ),
                                       ),
                                     ),
@@ -1044,10 +1185,7 @@ class _VideoPlayerUIState extends State<VideoPlayerUI>
                                           },
                                         ),
                                       ),
-                                    if (videoState.status ==
-                                            PlayerStatus.recognizing ||
-                                        videoState.status ==
-                                            PlayerStatus.loading)
+                                    if (_shouldShowLoadingOverlay(videoState))
                                       Positioned.fill(
                                         child: LoadingOverlay(
                                           messages: videoState.statusMessages,
@@ -1091,7 +1229,7 @@ class _VideoPlayerUIState extends State<VideoPlayerUI>
                                         child: RepaintBoundary(
                                           child: _buildVideoSurfaceStage(
                                             videoState,
-                                            textureId,
+                                            null,
                                           ),
                                         ),
                                       ),
@@ -1127,10 +1265,7 @@ class _VideoPlayerUIState extends State<VideoPlayerUI>
                                             },
                                           ),
                                         ),
-                                      if (videoState.status ==
-                                              PlayerStatus.recognizing ||
-                                          videoState.status ==
-                                              PlayerStatus.loading)
+                                      if (_shouldShowLoadingOverlay(videoState))
                                         Positioned.fill(
                                           child: LoadingOverlay(
                                             messages: videoState.statusMessages,
@@ -1178,10 +1313,10 @@ class _VideoPlayerUIState extends State<VideoPlayerUI>
               );
             }
 
-            return const SizedBox.shrink();
-          },
-        );
-      },
-    );
+            if (shouldShowVideoLayer) {
+              return const ColoredBox(color: Colors.black);
+            }
+
+    return const SizedBox.shrink();
   }
 }

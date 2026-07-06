@@ -274,24 +274,6 @@ extension VideoPlayerStateSubtitles on VideoPlayerState {
     }
   }
 
-  // 加载弹幕屏蔽词列表
-  Future<void> _loadDanmakuBlockWords() async {
-    final prefs = await SharedPreferences.getInstance();
-    final blockWordsJson = prefs.getString(_danmakuBlockWordsKey);
-    if (blockWordsJson != null && blockWordsJson.isNotEmpty) {
-      try {
-        final List<dynamic> decodedList = json.decode(blockWordsJson);
-        _danmakuBlockWords = decodedList.map((e) => e.toString()).toList();
-      } catch (e) {
-        debugPrint('加载弹幕屏蔽词失败: $e');
-        _danmakuBlockWords = [];
-      }
-    } else {
-      _danmakuBlockWords = [];
-    }
-    _notifyListeners();
-  }
-
   String _normalizeSpoilerMatchText(String text) {
     final trimmed = text.trim();
     if (trimmed.isEmpty) return '';
@@ -500,31 +482,6 @@ extension VideoPlayerStateSubtitles on VideoPlayerState {
     await updateSpoilerAiSettings(debugPrintResponse: enabled);
   }
 
-  // 添加弹幕屏蔽词
-  Future<void> addDanmakuBlockWord(String word) async {
-    if (word.isNotEmpty && !_danmakuBlockWords.contains(word)) {
-      _danmakuBlockWords.add(word);
-      await _saveDanmakuBlockWords();
-      _updateMergedDanmakuList();
-    }
-  }
-
-  // 移除弹幕屏蔽词
-  Future<void> removeDanmakuBlockWord(String word) async {
-    if (_danmakuBlockWords.contains(word)) {
-      _danmakuBlockWords.remove(word);
-      await _saveDanmakuBlockWords();
-      _updateMergedDanmakuList();
-    }
-  }
-
-  // 保存弹幕屏蔽词列表
-  Future<void> _saveDanmakuBlockWords() async {
-    final prefs = await SharedPreferences.getInstance();
-    final blockWordsJson = json.encode(_danmakuBlockWords);
-    await prefs.setString(_danmakuBlockWordsKey, blockWordsJson);
-  }
-
   // 检查是否是正则表达式规则格式: 规则名称/表达式/
   bool _isRegexRule(String word) {
     if (!word.contains('/')) return false;
@@ -542,7 +499,7 @@ extension VideoPlayerStateSubtitles on VideoPlayerState {
   }
 
   // 检查弹幕是否应该被屏蔽
-  bool shouldBlockDanmaku(Map<String, dynamic> danmaku) {
+  bool _shouldBlockDanmakuBody(Map<String, dynamic> danmaku) {
     final String type = danmaku['type']?.toString() ?? '';
     final String content = danmaku['content']?.toString() ?? '';
 

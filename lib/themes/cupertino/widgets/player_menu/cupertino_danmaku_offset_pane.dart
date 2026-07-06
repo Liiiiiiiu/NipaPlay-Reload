@@ -1,3 +1,4 @@
+import 'package:nipaplay/player_menu/player_menu_pane_controllers.dart';
 import 'package:nipaplay/themes/cupertino/cupertino_imports.dart';
 import 'package:provider/provider.dart';
 
@@ -32,11 +33,21 @@ class _CupertinoDanmakuOffsetPaneState
     10,
   ];
 
-  final TextEditingController _controller = TextEditingController();
+  final TextEditingController _textController = TextEditingController();
+  DanmakuOffsetPaneController? _paneController;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _paneController ??= DanmakuOffsetPaneController(
+      videoState: context.read<VideoPlayerState>(),
+    );
+  }
 
   @override
   void dispose() {
-    _controller.dispose();
+    _paneController?.dispose();
+    _textController.dispose();
     super.dispose();
   }
 
@@ -45,24 +56,26 @@ class _CupertinoDanmakuOffsetPaneState
     return offset > 0 ? '+${offset}秒' : '${offset}秒';
   }
 
-  void _applyCustomOffset(VideoPlayerState videoState) {
-    final text = _controller.text.trim();
+  void _applyCustomOffset() {
+    final text = _textController.text.trim();
     if (text.isEmpty) return;
     final value = double.tryParse(text);
     if (value == null) {
       BlurSnackBar.show(context, '请输入有效数字');
       return;
     }
-    videoState.setManualDanmakuOffset(value);
-    _controller.clear();
+    _paneController!.setManualOffset(value);
+    _textController.clear();
     BlurSnackBar.show(context, '已设置弹幕偏移为 ${_formatOffset(value)}');
   }
 
   @override
   Widget build(BuildContext context) {
-    return Consumer<VideoPlayerState>(
-      builder: (context, videoState, _) {
-        final currentOffset = videoState.manualDanmakuOffset;
+    final pane = _paneController!;
+    return ListenableBuilder(
+      listenable: pane,
+      builder: (context, _) {
+        final currentOffset = pane.manualOffset;
         return CupertinoBottomSheetContentLayout(
           sliversBuilder: (context, topSpacing) => [
             SliverPadding(
@@ -128,8 +141,7 @@ class _CupertinoDanmakuOffsetPaneState
                             color: selected
                                 ? CupertinoTheme.of(context).primaryColor
                                 : CupertinoColors.systemGrey5,
-                            onPressed: () =>
-                                videoState.setManualDanmakuOffset(value),
+                            onPressed: () => pane.setManualOffset(value),
                             child: Text(
                               _formatOffset(value),
                               style: TextStyle(
@@ -155,13 +167,13 @@ class _CupertinoDanmakuOffsetPaneState
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           CupertinoTextField(
-                            controller: _controller,
+                            controller: _textController,
                             placeholder: '输入偏移值（秒，可为负）',
                             keyboardType: const TextInputType.numberWithOptions(
                               signed: true,
                               decimal: true,
                             ),
-                            onSubmitted: (_) => _applyCustomOffset(videoState),
+                            onSubmitted: (_) => _applyCustomOffset(),
                           ),
                           const SizedBox(height: 8),
                           Align(
@@ -169,7 +181,7 @@ class _CupertinoDanmakuOffsetPaneState
                             child: CupertinoButton(
                               padding: const EdgeInsets.symmetric(
                                   horizontal: 20, vertical: 6),
-                              onPressed: () => _applyCustomOffset(videoState),
+                              onPressed: _applyCustomOffset,
                               child: const Text('应用'),
                             ),
                           ),
@@ -187,7 +199,7 @@ class _CupertinoDanmakuOffsetPaneState
                       onTap: currentOffset == 0
                           ? null
                           : () {
-                              videoState.setManualDanmakuOffset(0);
+                              pane.setManualOffset(0);
                               BlurSnackBar.show(context, '已重置弹幕偏移');
                             },
                     ),

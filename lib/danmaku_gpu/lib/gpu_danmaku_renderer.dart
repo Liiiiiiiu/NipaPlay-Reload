@@ -30,6 +30,8 @@ class GPUDanmakuRenderer extends CustomPainter with ChangeNotifier {
   // 存储所有弹幕
   List<PositionedDanmakuItem> _danmakuList = [];
   double _currentTime = 0.0;
+  Object? _lastDanmakuIdentity;
+  int _lastDanmakuLength = -1;
 
   GPUDanmakuRenderer({
     required this.config,
@@ -83,10 +85,18 @@ class GPUDanmakuRenderer extends CustomPainter with ChangeNotifier {
 
   /// 设置弹幕数据
   void setDanmaku(List<PositionedDanmakuItem> danmaku, double currentTime) {
-    _danmakuList = danmaku;
     _currentTime = currentTime;
-    
-    // 清空旧数据并分发新数据
+    final listChanged = !identical(_lastDanmakuIdentity, danmaku) ||
+        _lastDanmakuLength != danmaku.length;
+    if (!listChanged) {
+      notifyListeners();
+      return;
+    }
+
+    _lastDanmakuIdentity = danmaku;
+    _lastDanmakuLength = danmaku.length;
+    _danmakuList = danmaku;
+
     _topRenderer.onDanmakuCleared();
     _scrollRenderer.onDanmakuCleared();
     _bottomRenderer.onDanmakuCleared();

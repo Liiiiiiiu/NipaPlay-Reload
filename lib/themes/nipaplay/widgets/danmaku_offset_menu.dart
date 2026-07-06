@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
-import 'package:provider/provider.dart';
+import 'package:nipaplay/player_menu/player_menu_pane_controllers.dart';
 import 'package:nipaplay/utils/video_player_state.dart';
+import 'package:provider/provider.dart';
 import 'base_settings_menu.dart';
 import 'blur_button.dart';
 import 'blur_snackbar.dart';
@@ -22,7 +23,6 @@ class DanmakuOffsetMenu extends StatefulWidget {
 }
 
 class _DanmakuOffsetMenuState extends State<DanmakuOffsetMenu> {
-  // 预设的偏移选项（秒）
   static const List<double> _offsetOptions = [
     -10,
     -5,
@@ -34,13 +34,23 @@ class _DanmakuOffsetMenuState extends State<DanmakuOffsetMenu> {
     1,
     2,
     5,
-    10
+    10,
   ];
   final TextEditingController _customOffsetController = TextEditingController();
   String? _customOffsetError;
+  DanmakuOffsetPaneController? _controller;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _controller ??= DanmakuOffsetPaneController(
+      videoState: context.read<VideoPlayerState>(),
+    );
+  }
 
   @override
   void dispose() {
+    _controller?.dispose();
     _customOffsetController.dispose();
     super.dispose();
   }
@@ -69,8 +79,7 @@ class _DanmakuOffsetMenuState extends State<DanmakuOffsetMenu> {
       return;
     }
 
-    Provider.of<VideoPlayerState>(context, listen: false)
-        .setManualDanmakuOffset(offset);
+    _controller!.setManualOffset(offset);
     FocusScope.of(context).unfocus();
     _customOffsetController.clear();
     setState(() {
@@ -90,10 +99,7 @@ class _DanmakuOffsetMenuState extends State<DanmakuOffsetMenu> {
         borderRadius: BorderRadius.circular(8),
         child: InkWell(
           borderRadius: BorderRadius.circular(8),
-          onTap: () {
-            Provider.of<VideoPlayerState>(context, listen: false)
-                .setManualDanmakuOffset(offset);
-          },
+          onTap: () => _controller!.setManualOffset(offset),
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
             decoration: BoxDecoration(
@@ -127,8 +133,11 @@ class _DanmakuOffsetMenuState extends State<DanmakuOffsetMenu> {
 
   @override
   Widget build(BuildContext context) {
-    return Consumer<VideoPlayerState>(
-      builder: (context, videoState, child) {
+    final controller = _controller!;
+    return ListenableBuilder(
+      listenable: controller,
+      builder: (context, _) {
+        final manualOffset = controller.manualOffset;
         final menuColors = PlayerMenuTheme.colorsOf(context);
         return BaseSettingsMenu(
           title: '弹幕偏移',
@@ -137,7 +146,6 @@ class _DanmakuOffsetMenuState extends State<DanmakuOffsetMenu> {
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              // 当前偏移状态
               Container(
                 padding: const EdgeInsets.all(16),
                 child: Column(
@@ -168,9 +176,9 @@ class _DanmakuOffsetMenuState extends State<DanmakuOffsetMenu> {
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
                           Icon(
-                            videoState.manualDanmakuOffset > 0
+                            manualOffset > 0
                                 ? Icons.fast_forward
-                                : videoState.manualDanmakuOffset < 0
+                                : manualOffset < 0
                                     ? Icons.fast_rewind
                                     : Icons.sync,
                             color: menuColors.foreground,
@@ -178,7 +186,7 @@ class _DanmakuOffsetMenuState extends State<DanmakuOffsetMenu> {
                           ),
                           const SizedBox(width: 8),
                           Text(
-                            _formatOffset(videoState.manualDanmakuOffset),
+                            _formatOffset(manualOffset),
                             style: TextStyle(
                               color: menuColors.foreground,
                               fontSize: 18,
@@ -190,17 +198,15 @@ class _DanmakuOffsetMenuState extends State<DanmakuOffsetMenu> {
                     ),
                     const SizedBox(height: 8),
                     SettingsHintText(
-                      videoState.manualDanmakuOffset > 0
-                          ? '弹幕将提前${videoState.manualDanmakuOffset}秒显示'
-                          : videoState.manualDanmakuOffset < 0
-                              ? '弹幕将延后${(-videoState.manualDanmakuOffset)}秒显示'
+                      manualOffset > 0
+                          ? '弹幕将提前${manualOffset}秒显示'
+                          : manualOffset < 0
+                              ? '弹幕将延后${(-manualOffset)}秒显示'
                               : '弹幕按原始时间显示',
                     ),
                   ],
                 ),
               ),
-
-              // 快速偏移选项
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 16),
                 child: Column(
@@ -216,7 +222,6 @@ class _DanmakuOffsetMenuState extends State<DanmakuOffsetMenu> {
                       ),
                     ),
                     const SizedBox(height: 12),
-                    // 后退选项
                     Text(
                       '弹幕后退',
                       locale: Locale("zh-Hans", "zh"),
@@ -229,13 +234,11 @@ class _DanmakuOffsetMenuState extends State<DanmakuOffsetMenu> {
                     Wrap(
                       children: _offsetOptions
                           .where((offset) => offset < 0)
-                          .map((offset) => _buildOffsetButton(
-                              offset, videoState.manualDanmakuOffset))
+                          .map((offset) =>
+                              _buildOffsetButton(offset, manualOffset))
                           .toList(),
                     ),
                     const SizedBox(height: 8),
-
-                    // 无偏移
                     Text(
                       '默认',
                       locale: Locale("zh-Hans", "zh"),
@@ -245,10 +248,8 @@ class _DanmakuOffsetMenuState extends State<DanmakuOffsetMenu> {
                       ),
                     ),
                     const SizedBox(height: 4),
-                    _buildOffsetButton(0, videoState.manualDanmakuOffset),
+                    _buildOffsetButton(0, manualOffset),
                     const SizedBox(height: 8),
-
-                    // 前进选项
                     Text(
                       '弹幕前进',
                       locale: Locale("zh-Hans", "zh"),
@@ -261,17 +262,14 @@ class _DanmakuOffsetMenuState extends State<DanmakuOffsetMenu> {
                     Wrap(
                       children: _offsetOptions
                           .where((offset) => offset > 0)
-                          .map((offset) => _buildOffsetButton(
-                              offset, videoState.manualDanmakuOffset))
+                          .map((offset) =>
+                              _buildOffsetButton(offset, manualOffset))
                           .toList(),
                     ),
                   ],
                 ),
               ),
-
               const SizedBox(height: 12),
-
-              // 自定义偏移
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 16),
                 child: Column(
@@ -380,8 +378,6 @@ class _DanmakuOffsetMenuState extends State<DanmakuOffsetMenu> {
                   ],
                 ),
               ),
-
-              // 说明文字
               Container(
                 padding: const EdgeInsets.all(16),
                 child: const Column(

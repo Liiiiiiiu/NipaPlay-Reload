@@ -604,6 +604,18 @@ class BangumiService {
     }
   }
 
+  /// 移除指定番剧的内存与磁盘详情缓存（无剩余剧集时调用）
+  Future<void> evictAnimeDetailCache(int animeId) async {
+    _detailsCache.remove(animeId);
+    _detailsCacheTime.remove(animeId);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove('$_detailsCacheKeyPrefix$animeId');
+    } catch (e) {
+      debugPrint('[番剧服务] 清理番剧 $animeId 缓存失败: $e');
+    }
+  }
+
   // 保存详情数据到磁盘缓存
   Future<void> _saveDetailToCache(int animeId, BangumiAnime animeDetail) async {
     try {

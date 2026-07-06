@@ -7,6 +7,19 @@ import 'package:flutter/material.dart';
 class FontAtlasManager {
   static final Map<String, DynamicFontAtlas> _instances = {};
   static final Map<String, bool> _initialized = {};
+  static double _devicePixelRatio = 1.0;
+
+  static void setDevicePixelRatio(double dpr) {
+    if (dpr <= 0) return;
+    _devicePixelRatio = dpr;
+  }
+
+  static String _atlasKey({
+    required double fontSize,
+    required Color color,
+  }) {
+    return '${fontSize}_${_devicePixelRatio}_${color.value}';
+  }
 
   /// 确保特定 key 的实例和初始化标记存在
   static void _ensureKey({required String key, required double fontSize, required Color color, VoidCallback? onAtlasUpdated}) {
@@ -26,7 +39,7 @@ class FontAtlasManager {
     Color color = Colors.white,
     VoidCallback? onAtlasUpdated,
   }) {
-    final key = '${fontSize}_${color.value}';
+    final key = _atlasKey(fontSize: fontSize, color: color);
     _ensureKey(key: key, fontSize: fontSize, color: color, onAtlasUpdated: onAtlasUpdated);
     return _instances[key]!;
   }
@@ -36,7 +49,7 @@ class FontAtlasManager {
     required double fontSize,
     Color color = Colors.white,
   }) async {
-    final key = '${fontSize}_${color.value}';
+    final key = _atlasKey(fontSize: fontSize, color: color);
     _ensureKey(key: key, fontSize: fontSize, color: color);
     if (!_initialized[key]!) {
       final atlas = _instances[key]!;
@@ -52,7 +65,7 @@ class FontAtlasManager {
     required List<String> texts,
     Color color = Colors.white,
   }) async {
-    final key = '${fontSize}_${color.value}';
+    final key = _atlasKey(fontSize: fontSize, color: color);
     _ensureKey(key: key, fontSize: fontSize, color: color);
     if (!_initialized[key]!) {
       await preInitialize(fontSize: fontSize, color: color);
@@ -78,7 +91,7 @@ class FontAtlasManager {
     required double fontSize,
     Color color = Colors.white,
   }) {
-    final key = '${fontSize}_${color.value}';
+    final key = _atlasKey(fontSize: fontSize, color: color);
     final atlas = _instances.remove(key);
     _initialized.remove(key);
     atlas?.dispose();
@@ -99,6 +112,7 @@ class DynamicFontAtlas {
   final Set<String> _allChars = {};
   final Set<String> _pendingChars = {};
   bool _isUpdating = false;
+  static const int _maxAtlasChars = 4096;
 
   DynamicFontAtlas({
     required this.fontSize,
@@ -143,8 +157,9 @@ class DynamicFontAtlas {
     
     if (newChars.isNotEmpty) {
       debugPrint('DynamicFontAtlas: 发现 ${newChars.length} 个新字符（总计 $totalChars 个字符）');
-      
+
       _allChars.addAll(newChars);
+      _trimAtlasIfNeeded();
       await _regenerateAtlas();
       
       debugPrint('DynamicFontAtlas: 预构建完成，图集包含 ${_allChars.length} 个字符');
@@ -182,7 +197,8 @@ class DynamicFontAtlas {
 
     _allChars.addAll(_pendingChars);
     _pendingChars.clear();
-    
+    _trimAtlasIfNeeded();
+
     await _regenerateAtlas();
     
     _isUpdating = false;
@@ -317,4 +333,19 @@ class DynamicFontAtlas {
   void dispose() {
     atlasTexture?.dispose();
   }
-} 
+
+  // ponytail: FIFO 裁剪；字符 churn 高时可换 LRU
+  void _trimAtlasIfNeeded() {
+    if (_allChars.length <= _maxAtlasChars) return;
+    const keepInitial =
+        '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz .!?';
+    final initialSet = keepInitial.split('').toSet();
+    final removable = _allChars
+        .where((c) => !initialSet.contains(c))
+        .take(_allChars.length - _maxAtlasChars)
+        .toList();
+    for (final char in removable) {
+      _allChars.remove(char);
+    }
+  }
+}

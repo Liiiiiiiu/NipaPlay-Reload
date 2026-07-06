@@ -73,6 +73,10 @@ extension VideoPlayerStatePlaybackControls on VideoPlayerState {
       // 等待退出截图完成后再保存观看记录和停止播放器
       // 截图依赖 player.snapshot()，播放器停止后截图会失败
       // 须先等截图完成，_currentThumbnailPath 才是最新值，_updateWatchHistory 才能写入正确缩略图
+      if (_isStreamRecording) {
+        await _stopStreamRecordingIfNeeded();
+      }
+
       if (_isCapturingFrame) {
         _logMacOSHdrResetTrace('waiting for exit screenshot to complete');
         try {
@@ -551,6 +555,7 @@ extension VideoPlayerStatePlaybackControls on VideoPlayerState {
 
         // 播放开始时提交观看记录到弹弹play
         _submitWatchHistoryToDandanplay();
+        unawaited(tryStartPendingStreamRecording());
       }).catchError((e) {
         debugPrint('[VideoPlayerState] playDirectly() 调用失败: $e');
         // 尝试使用传统方法
@@ -559,6 +564,7 @@ extension VideoPlayerStatePlaybackControls on VideoPlayerState {
 
         // 播放开始时提交观看记录到弹弹play
         _submitWatchHistoryToDandanplay();
+        unawaited(tryStartPendingStreamRecording());
       });
 
       // <<< ADDED DEBUG LOG >>>
@@ -741,6 +747,7 @@ extension VideoPlayerStatePlaybackControls on VideoPlayerState {
     _duration = Duration.zero;
     _bufferedPositionMs = 0;
     _playbackTimeMs.value = 0;
+    _playbackProgress.value = 0;
     _lastRawPlayerMs = -1; // 重置平滑时钟
     // ✅ P2-LOOP-RESTART 一致性修复：补齐锚点字段（与 seekTo() 保持一致）
     _smoothAnchorMs = 0.0;
@@ -756,6 +763,7 @@ extension VideoPlayerStatePlaybackControls on VideoPlayerState {
     _currentVideoPath = null;
     _currentActualPlayUrl = null;
     _currentPlaybackSession = null;
+    _videoSurfaceReady = false;
     _danmakuOverlayKey = 'idle'; // 重置弹幕覆盖层key
     _currentVideoHash = null;
     _currentThumbnailPath = null;
@@ -1257,11 +1265,7 @@ extension VideoPlayerStatePlaybackControls on VideoPlayerState {
       newPositionMillis = newPositionMillis.clamp(0, _duration.inMilliseconds);
     }
     _dragSeekTargetPosition = Duration(milliseconds: newPositionMillis);
-
-    // TODO: Update seek indicator UI with _dragSeekTargetPosition
-    // For now, just print.
-    // //debugPrint("Seek drag update. Target: $_dragSeekTargetPosition, DeltaDx: $deltaDx, AccumulatedDx: $_accumulatedDragDx");
-    _notifyListeners(); // To update UI displaying _dragSeekTargetPosition
+    _notifyListeners();
   }
 
   void endSeekDrag() {
